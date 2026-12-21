@@ -8,6 +8,7 @@ import android.content.ClipboardManager
 import android.content.Context
 import android.content.Intent
 import android.content.IntentFilter
+import android.content.SharedPreferences
 import android.graphics.Color
 import android.graphics.Typeface
 import android.graphics.drawable.Drawable
@@ -33,6 +34,7 @@ import android.widget.FrameLayout
 import android.widget.ImageView
 import android.widget.LinearLayout
 import android.widget.ProgressBar
+import android.widget.Switch
 import android.widget.TextClock
 import android.widget.TextView
 import android.widget.Toast
@@ -50,19 +52,39 @@ data class AppEntry(
 
 class MainActivity : AppCompatActivity() {
 
+    private lateinit var prefs: SharedPreferences
     private val allApps = mutableListOf<AppEntry>()
     private val filteredApps = mutableListOf<AppEntry>()
     private lateinit var drawerAdapter: AppGridAdapter
+    private lateinit var rvApps: RecyclerView
+
     private lateinit var tvBattery: TextView
     private lateinit var pbBattery: ProgressBar
     private lateinit var tvNet: TextView
     private lateinit var tvTermuxStatus: TextView
     private lateinit var tvDaemonDot: View
     private lateinit var tvDaemonLabel: TextView
-    private lateinit var drawerOverlay: LinearLayout
+    private lateinit var termuxCard: LinearLayout
+    private lateinit var clockCard: LinearLayout
+    private lateinit var secClock: TextClock
+    private lateinit var dateClock: TextClock
+    private lateinit var clock: TextClock
+    private lateinit var termuxTitle: TextView
+    private lateinit var swipeHint: TextView
     private lateinit var dockContainer: LinearLayout
+    private lateinit var glowTop: View
+    private lateinit var glowBottom: View
+
+    private lateinit var drawerOverlay: LinearLayout
+    private lateinit var settingsOverlay: LinearLayout
     private lateinit var gestureDetector: GestureDetector
     private val uiHandler = Handler(Looper.getMainLooper())
+
+    private var accentColor = 0xFF38BDF8.toInt()
+    private var drawerCols = 4
+    private var showTermuxHub = true
+    private var showGlow = true
+    private var showDrawerLabels = true
 
     private val liveTicker = object : Runnable {
         override fun run() {
@@ -86,7 +108,7 @@ class MainActivity : AppCompatActivity() {
             tvBattery.text = "$bolt $pct%  •  ${temp}°C"
             pbBattery.progress = pct
             val barColor = when {
-                pct >= 50 -> 0xFF38BDF8.toInt()
+                pct >= 50 -> accentColor
                 pct >= 20 -> 0xFFFACC15.toInt()
                 else -> 0xFFEF4444.toInt()
             }
@@ -96,6 +118,9 @@ class MainActivity : AppCompatActivity() {
 
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
+
+        prefs = getSharedPreferences("demit_launcher_prefs", Context.MODE_PRIVATE)
+        loadPrefs()
 
         window.addFlags(WindowManager.LayoutParams.FLAG_SHOW_WALLPAPER)
         window.statusBarColor = Color.TRANSPARENT
@@ -114,7 +139,7 @@ class MainActivity : AppCompatActivity() {
                 val diffY = e2.y - e1.y
                 val diffX = e2.x - e1.x
                 if (abs(diffY) > abs(diffX) && abs(diffY) > 110 && abs(velocityY) > 110) {
-                    if (diffY < 0 && drawerOverlay.visibility != View.VISIBLE) {
+                    if (diffY < 0 && drawerOverlay.visibility != View.VISIBLE && settingsOverlay.visibility != View.VISIBLE) {
                         showDrawer(true)
                         return true
                     } else if (diffY > 0 && drawerOverlay.visibility == View.VISIBLE) {
@@ -124,21 +149,22 @@ class MainActivity : AppCompatActivity() {
                 }
                 return false
             }
+
+            override fun onDoubleTap(e: MotionEvent): Boolean {
+                if (drawerOverlay.visibility != View.VISIBLE) {
+                    showSettings(settingsOverlay.visibility != View.VISIBLE)
+                    return true
+                }
+                return false
+            }
         })
 
         val root = FrameLayout(this).apply {
             setBackgroundColor(0x5A040914.toInt())
         }
 
-        // === AMBIENT NEON GLOW ORBS (biar hidup & nggak flat) ===
-        val glowTop = View(this).apply {
-            background = GradientDrawable().apply {
-                shape = GradientDrawable.OVAL
-                gradientType = GradientDrawable.RADIAL_GRADIENT
-                gradientRadius = 260 * d
-                colors = intArrayOf(0x440EA5E9.toInt(), 0x000EA5E9)
-            }
-        }
+        // === AMBIENT NEON GLOW ORBS ===
+        glowTop = View(this)
         val glowLpTop = FrameLayout.LayoutParams((360 * d).toInt(), (360 * d).toInt()).apply {
             gravity = Gravity.TOP or Gravity.END
             topMargin = (-80 * d).toInt()
@@ -152,14 +178,7 @@ class MainActivity : AppCompatActivity() {
             start()
         }
 
-        val glowBottom = View(this).apply {
-            background = GradientDrawable().apply {
-                shape = GradientDrawable.OVAL
-                gradientType = GradientDrawable.RADIAL_GRADIENT
-                gradientRadius = 240 * d
-                colors = intArrayOf(0x3338BDF8.toInt(), 0x0038BDF8)
-            }
-        }
+        glowBottom = View(this)
         val glowLpBot = FrameLayout.LayoutParams((320 * d).toInt(), (320 * d).toInt()).apply {
             gravity = Gravity.BOTTOM or Gravity.START
             bottomMargin = (-60 * d).toInt()
@@ -176,22 +195,37 @@ class MainActivity : AppCompatActivity() {
         // === 1. HOME SCREEN ===
         val homeLayout = LinearLayout(this).apply {
             orientation = LinearLayout.VERTICAL
-            setPadding((18 * d).toInt(), (44 * d).toInt(), (18 * d).toInt(), (24 * d).toInt())
+            setPadding((18 * d).toInt(), (40 * d).toInt(), (18 * d).toInt(), (24 * d).toInt())
         }
 
-        // Glass Card Jam (dengan detik, network & bar baterai)
-        val clockCard = LinearLayout(this).apply {
+        // Top mini bar (tombol Settings ⚙)
+        val topBar = LinearLayout(this).apply {
+            orientation = LinearLayout.HORIZONTAL
+            gravity = Gravity.END or Gravity.CENTER_VERTICAL
+            setPadding(0, 0, 0, (8 * d).toInt())
+        }
+        val btnSettings = TextView(this).apply {
+            text = "⚙"
+            textSize = 18f
+            setTextColor(0xFFE2E8F0.toInt())
+            gravity = Gravity.CENTER
+            setPadding((10 * d).toInt(), (4 * d).toInt(), (10 * d).toInt(), (4 * d).toInt())
+            background = GradientDrawable().apply {
+                cornerRadius = 14 * d
+                setColor(0x770F172A.toInt())
+                setStroke((1 * d).toInt(), 0x5538BDF8)
+            }
+            setOnClickListener { showSettings(true) }
+        }
+        topBar.addView(btnSettings)
+        homeLayout.addView(topBar)
+
+        // Glass Card Jam
+        clockCard = LinearLayout(this).apply {
             orientation = LinearLayout.VERTICAL
             gravity = Gravity.CENTER_HORIZONTAL
             setPadding((22 * d).toInt(), (18 * d).toInt(), (22 * d).toInt(), (16 * d).toInt())
             elevation = 10 * d
-            background = GradientDrawable(
-                GradientDrawable.Orientation.TL_BR,
-                intArrayOf(0xB8111D38.toInt(), 0x990A1224.toInt())
-            ).apply {
-                cornerRadius = 30 * d
-                setStroke((1.5f * d).toInt(), 0x8838BDF8.toInt())
-            }
         }
         attachPressEffect(clockCard)
 
@@ -200,32 +234,29 @@ class MainActivity : AppCompatActivity() {
             gravity = Gravity.BOTTOM or Gravity.CENTER_HORIZONTAL
         }
 
-        val clock = TextClock(this).apply {
+        clock = TextClock(this).apply {
             format24Hour = "HH:mm"
             format12Hour = "hh:mm"
             textSize = 54f
             typeface = Typeface.DEFAULT_BOLD
             setTextColor(0xFFFFFFFF.toInt())
-            setShadowLayer(20f, 0f, 0f, 0xAA38BDF8.toInt())
         }
 
-        val secClock = TextClock(this).apply {
+        secClock = TextClock(this).apply {
             format24Hour = ":ss"
             format12Hour = ":ss"
             textSize = 20f
             typeface = Typeface.MONOSPACE
-            setTextColor(0xFF38BDF8.toInt())
             setPadding((2 * d).toInt(), 0, 0, (10 * d).toInt())
         }
         clockRow.addView(clock)
         clockRow.addView(secClock)
 
-        val dateClock = TextClock(this).apply {
+        dateClock = TextClock(this).apply {
             format24Hour = "EEEE, dd MMM yyyy"
             format12Hour = "EEEE, dd MMM yyyy"
             textSize = 13f
             letterSpacing = 0.04f
-            setTextColor(0xFF93C5FD.toInt())
             gravity = Gravity.CENTER
         }
 
@@ -244,7 +275,6 @@ class MainActivity : AppCompatActivity() {
         tvNet = TextView(this).apply {
             text = "  •  NET --"
             textSize = 11.5f
-            setTextColor(0xFF38BDF8.toInt())
         }
         statusRow.addView(tvBattery)
         statusRow.addView(tvNet)
@@ -263,18 +293,11 @@ class MainActivity : AppCompatActivity() {
         clockCard.addView(pbBattery)
         homeLayout.addView(clockCard)
 
-        // === TERMUX HUB CARD (live heartbeat + glowing border) ===
-        val termuxCard = LinearLayout(this).apply {
+        // === TERMUX HUB CARD ===
+        termuxCard = LinearLayout(this).apply {
             orientation = LinearLayout.VERTICAL
             setPadding((16 * d).toInt(), (14 * d).toInt(), (16 * d).toInt(), (14 * d).toInt())
             elevation = 8 * d
-            background = GradientDrawable(
-                GradientDrawable.Orientation.TL_BR,
-                intArrayOf(0xB30F1A30.toInt(), 0x990A1222.toInt())
-            ).apply {
-                cornerRadius = 26 * d
-                setStroke((1.3f * d).toInt(), 0x7738BDF8)
-            }
         }
         attachPressEffect(termuxCard)
 
@@ -288,12 +311,11 @@ class MainActivity : AppCompatActivity() {
             gravity = Gravity.CENTER_VERTICAL
         }
 
-        val termuxTitle = TextView(this).apply {
+        termuxTitle = TextView(this).apply {
             text = "⚡ TERMUX HUB"
             textSize = 11.5f
             typeface = Typeface.DEFAULT_BOLD
             letterSpacing = 0.08f
-            setTextColor(0xFF38BDF8.toInt())
             layoutParams = LinearLayout.LayoutParams(0, LinearLayout.LayoutParams.WRAP_CONTENT, 1f)
         }
 
@@ -416,31 +438,23 @@ class MainActivity : AppCompatActivity() {
             LinearLayout.LayoutParams.MATCH_PARENT, 0, 1f
         ))
 
-        val swipeHint = TextView(this).apply {
+        swipeHint = TextView(this).apply {
             text = "⌃  SWIPE ATAS  •  APP DRAWER"
             textSize = 10f
             typeface = Typeface.DEFAULT_BOLD
             letterSpacing = 0.12f
-            setTextColor(0xBB93C5FD.toInt())
             gravity = Gravity.CENTER
             setPadding((14 * d).toInt(), (6 * d).toInt(), (14 * d).toInt(), (10 * d).toInt())
             setOnClickListener { showDrawer(true) }
         }
         homeLayout.addView(swipeHint)
 
-        // macOS Floating Dock (elevated neon glass)
+        // macOS Floating Dock
         dockContainer = LinearLayout(this).apply {
             orientation = LinearLayout.HORIZONTAL
             gravity = Gravity.CENTER
             elevation = 14 * d
             setPadding((14 * d).toInt(), (10 * d).toInt(), (14 * d).toInt(), (8 * d).toInt())
-            background = GradientDrawable(
-                GradientDrawable.Orientation.TOP_BOTTOM,
-                intArrayOf(0xC2172540.toInt(), 0xC20C1426.toInt())
-            ).apply {
-                cornerRadius = 32 * d
-                setStroke((1.5f * d).toInt(), 0x8838BDF8.toInt())
-            }
         }
         homeLayout.addView(dockContainer, LinearLayout.LayoutParams(
             LinearLayout.LayoutParams.MATCH_PARENT,
@@ -491,10 +505,10 @@ class MainActivity : AppCompatActivity() {
         drawerHeader.addView(btnCloseDrawer)
         drawerOverlay.addView(drawerHeader)
 
-        val rvApps = RecyclerView(this).apply {
-            layoutManager = GridLayoutManager(this@MainActivity, 4)
+        rvApps = RecyclerView(this).apply {
+            layoutManager = GridLayoutManager(this@MainActivity, drawerCols)
         }
-        drawerAdapter = AppGridAdapter(filteredApps) { app, view ->
+        drawerAdapter = AppGridAdapter(filteredApps, showDrawerLabels) { app, view ->
             launchWithBounce(app.packageName, view)
         }
         rvApps.adapter = drawerAdapter
@@ -521,9 +535,246 @@ class MainActivity : AppCompatActivity() {
             FrameLayout.LayoutParams.MATCH_PARENT
         ))
 
+        // === 3. SETTINGS OVERLAY ===
+        buildSettingsOverlay(d)
+        root.addView(settingsOverlay, FrameLayout.LayoutParams(
+            FrameLayout.LayoutParams.MATCH_PARENT,
+            FrameLayout.LayoutParams.MATCH_PARENT
+        ))
+
         setContentView(root)
+        applyThemeAndPrefs()
         loadInstalledApps()
         registerReceiver(batteryReceiver, IntentFilter(Intent.ACTION_BATTERY_CHANGED))
+    }
+
+    private fun loadPrefs() {
+        accentColor = prefs.getInt("accent_color", 0xFF38BDF8.toInt())
+        drawerCols = prefs.getInt("drawer_cols", 4)
+        showTermuxHub = prefs.getBoolean("show_termux_hub", true)
+        showGlow = prefs.getBoolean("show_glow", true)
+        showDrawerLabels = prefs.getBoolean("show_drawer_labels", true)
+    }
+
+    private fun applyThemeAndPrefs() {
+        val d = resources.displayMetrics.density
+        val strokeAlpha = (accentColor and 0x00FFFFFF) or (0x88 shl 24)
+        val glowCenter = (accentColor and 0x00FFFFFF) or (0x44 shl 24)
+        val glowOuter = accentColor and 0x00FFFFFF
+
+        clock.setShadowLayer(20f, 0f, 0f, strokeAlpha)
+        secClock.setTextColor(accentColor)
+        dateClock.setTextColor(accentColor)
+        tvNet.setTextColor(accentColor)
+        termuxTitle.setTextColor(accentColor)
+        swipeHint.setTextColor((accentColor and 0x00FFFFFF) or (0xBB shl 24))
+
+        clockCard.background = GradientDrawable(
+            GradientDrawable.Orientation.TL_BR,
+            intArrayOf(0xB8111D38.toInt(), 0x990A1224.toInt())
+        ).apply {
+            cornerRadius = 30 * d
+            setStroke((1.5f * d).toInt(), strokeAlpha)
+        }
+
+        termuxCard.background = GradientDrawable(
+            GradientDrawable.Orientation.TL_BR,
+            intArrayOf(0xB30F1A30.toInt(), 0x990A1222.toInt())
+        ).apply {
+            cornerRadius = 26 * d
+            setStroke((1.3f * d).toInt(), strokeAlpha)
+        }
+        termuxCard.visibility = if (showTermuxHub) View.VISIBLE else View.GONE
+
+        dockContainer.background = GradientDrawable(
+            GradientDrawable.Orientation.TOP_BOTTOM,
+            intArrayOf(0xC2172540.toInt(), 0xC20C1426.toInt())
+        ).apply {
+            cornerRadius = 32 * d
+            setStroke((1.5f * d).toInt(), strokeAlpha)
+        }
+
+        glowTop.visibility = if (showGlow) View.VISIBLE else View.GONE
+        glowBottom.visibility = if (showGlow) View.VISIBLE else View.GONE
+        glowTop.background = GradientDrawable().apply {
+            shape = GradientDrawable.OVAL
+            gradientType = GradientDrawable.RADIAL_GRADIENT
+            gradientRadius = 260 * d
+            colors = intArrayOf(glowCenter, glowOuter)
+        }
+        glowBottom.background = GradientDrawable().apply {
+            shape = GradientDrawable.OVAL
+            gradientType = GradientDrawable.RADIAL_GRADIENT
+            gradientRadius = 240 * d
+            colors = intArrayOf(glowCenter, glowOuter)
+        }
+
+        (rvApps.layoutManager as? GridLayoutManager)?.spanCount = drawerCols
+        drawerAdapter.showLabels = showDrawerLabels
+        drawerAdapter.notifyDataSetChanged()
+        buildMacOsDock()
+    }
+
+    private fun buildSettingsOverlay(d: Float) {
+        settingsOverlay = LinearLayout(this).apply {
+            orientation = LinearLayout.VERTICAL
+            gravity = Gravity.CENTER
+            visibility = View.GONE
+            setBackgroundColor(0xCC040914.toInt())
+            setPadding((22 * d).toInt(), (40 * d).toInt(), (22 * d).toInt(), (40 * d).toInt())
+        }
+
+        val card = LinearLayout(this).apply {
+            orientation = LinearLayout.VERTICAL
+            setPadding((20 * d).toInt(), (20 * d).toInt(), (20 * d).toInt(), (20 * d).toInt())
+            background = GradientDrawable().apply {
+                cornerRadius = 26 * d
+                setColor(0xF00F172A.toInt())
+                setStroke((1.4f * d).toInt(), 0x7738BDF8)
+            }
+        }
+
+        val titleRow = LinearLayout(this).apply {
+            orientation = LinearLayout.HORIZONTAL
+            gravity = Gravity.CENTER_VERTICAL
+            setPadding(0, 0, 0, (14 * d).toInt())
+        }
+        val title = TextView(this).apply {
+            text = "⚙ PENGATURAN LAUNCHER"
+            textSize = 13f
+            typeface = Typeface.DEFAULT_BOLD
+            letterSpacing = 0.08f
+            setTextColor(0xFFFFFFFF.toInt())
+            layoutParams = LinearLayout.LayoutParams(0, LinearLayout.LayoutParams.WRAP_CONTENT, 1f)
+        }
+        val btnClose = TextView(this).apply {
+            text = "✕"
+            textSize = 18f
+            setTextColor(0xFF94A3B8.toInt())
+            setPadding((8 * d).toInt(), 0, 0, 0)
+            setOnClickListener { showSettings(false) }
+        }
+        titleRow.addView(title)
+        titleRow.addView(btnClose)
+        card.addView(titleRow)
+
+        // Accent color picker
+        card.addView(TextView(this).apply {
+            text = "Warna Aksen Neon"
+            textSize = 12f
+            setTextColor(0xFF94A3B8.toInt())
+            setPadding(0, (4 * d).toInt(), 0, (6 * d).toInt())
+        })
+        val colorRow = LinearLayout(this).apply {
+            orientation = LinearLayout.HORIZONTAL
+            setPadding(0, 0, 0, (14 * d).toInt())
+        }
+        val colors = listOf(
+            0xFF38BDF8.toInt(), // Cyan
+            0xFFA855F7.toInt(), // Purple
+            0xFF22C55E.toInt(), // Green
+            0xFFEF4444.toInt()  // Red
+        )
+        for (c in colors) {
+            val dot = View(this).apply {
+                layoutParams = LinearLayout.LayoutParams((34 * d).toInt(), (34 * d).toInt()).apply {
+                    marginEnd = (12 * d).toInt()
+                }
+                background = GradientDrawable().apply {
+                    shape = GradientDrawable.OVAL
+                    setColor(c)
+                    setStroke((2 * d).toInt(), 0xAAFFFFFF.toInt())
+                }
+                setOnClickListener {
+                    accentColor = c
+                    prefs.edit().putInt("accent_color", c).apply()
+                    applyThemeAndPrefs()
+                }
+            }
+            colorRow.addView(dot)
+        }
+        card.addView(colorRow)
+
+        // Columns picker
+        card.addView(TextView(this).apply {
+            text = "Kolom App Drawer"
+            textSize = 12f
+            setTextColor(0xFF94A3B8.toInt())
+            setPadding(0, 0, 0, (6 * d).toInt())
+        })
+        val colRow = LinearLayout(this).apply {
+            orientation = LinearLayout.HORIZONTAL
+            setPadding(0, 0, 0, (14 * d).toInt())
+        }
+        for (n in listOf(3, 4, 5)) {
+            val b = TextView(this).apply {
+                text = "$n Kolom"
+                textSize = 12f
+                typeface = Typeface.DEFAULT_BOLD
+                setTextColor(0xFFFFFFFF.toInt())
+                gravity = Gravity.CENTER
+                setPadding((14 * d).toInt(), (8 * d).toInt(), (14 * d).toInt(), (8 * d).toInt())
+                background = GradientDrawable().apply {
+                    cornerRadius = 12 * d
+                    setColor(0xFF1E293B.toInt())
+                    setStroke((1 * d).toInt(), 0x5538BDF8)
+                }
+                layoutParams = LinearLayout.LayoutParams(0, LinearLayout.LayoutParams.WRAP_CONTENT, 1f).apply {
+                    marginEnd = (6 * d).toInt()
+                }
+                setOnClickListener {
+                    drawerCols = n
+                    prefs.edit().putInt("drawer_cols", n).apply()
+                    applyThemeAndPrefs()
+                    Toast.makeText(this@MainActivity, "App Drawer: $n kolom", Toast.LENGTH_SHORT).show()
+                }
+            }
+            colRow.addView(b)
+        }
+        card.addView(colRow)
+
+        // Toggles
+        fun addSwitch(label: String, checked: Boolean, onChange: (Boolean) -> Unit) {
+            val sw = Switch(this).apply {
+                text = label
+                textSize = 13f
+                setTextColor(0xFFE2E8F0.toInt())
+                isChecked = checked
+                setPadding(0, (8 * d).toInt(), 0, (8 * d).toInt())
+                setOnCheckedChangeListener { _, isChecked -> onChange(isChecked) }
+            }
+            card.addView(sw)
+        }
+
+        addSwitch("Tampilkan Termux Hub", showTermuxHub) {
+            showTermuxHub = it
+            prefs.edit().putBoolean("show_termux_hub", it).apply()
+            applyThemeAndPrefs()
+        }
+        addSwitch("Ambient Neon Glow", showGlow) {
+            showGlow = it
+            prefs.edit().putBoolean("show_glow", it).apply()
+            applyThemeAndPrefs()
+        }
+        addSwitch("Label Nama di App Drawer", showDrawerLabels) {
+            showDrawerLabels = it
+            prefs.edit().putBoolean("show_drawer_labels", it).apply()
+            applyThemeAndPrefs()
+        }
+
+        val footer = TextView(this).apply {
+            text = "Tip: Double-tap layar kosong untuk buka Settings"
+            textSize = 10.5f
+            setTextColor(0xFF64748B.toInt())
+            gravity = Gravity.CENTER
+            setPadding(0, (14 * d).toInt(), 0, 0)
+        }
+        card.addView(footer)
+
+        settingsOverlay.addView(card, LinearLayout.LayoutParams(
+            LinearLayout.LayoutParams.MATCH_PARENT,
+            LinearLayout.LayoutParams.WRAP_CONTENT
+        ))
     }
 
     private fun attachPressEffect(view: View) {
@@ -581,7 +832,6 @@ class MainActivity : AppCompatActivity() {
             tvTermuxStatus.text = "IDLE / izin storage belum aktif"
         }
 
-        // Cek Daemon heartbeat
         try {
             val hb = File("/sdcard/Download/DEMIT_BUILD/daemon.heartbeat")
             val alive = hb.exists() && (System.currentTimeMillis() - hb.lastModified()) < 15000
@@ -633,8 +883,22 @@ class MainActivity : AppCompatActivity() {
         }
     }
 
+    private fun showSettings(show: Boolean) {
+        if (show) {
+            settingsOverlay.alpha = 0f
+            settingsOverlay.visibility = View.VISIBLE
+            settingsOverlay.animate().alpha(1f).setDuration(180).start()
+        } else {
+            settingsOverlay.animate().alpha(0f).setDuration(150)
+                .withEndAction { settingsOverlay.visibility = View.GONE }.start()
+        }
+    }
+
     override fun onBackPressed() {
-        if (drawerOverlay.visibility == View.VISIBLE) showDrawer(false)
+        when {
+            settingsOverlay.visibility == View.VISIBLE -> showSettings(false)
+            drawerOverlay.visibility == View.VISIBLE -> showDrawer(false)
+        }
     }
 
     override fun onDestroy() {
@@ -691,7 +955,7 @@ class MainActivity : AppCompatActivity() {
                 }
                 background = GradientDrawable().apply {
                     shape = GradientDrawable.OVAL
-                    setColor(if (app.packageName in activeDots) 0xFF38BDF8.toInt() else 0x00000000)
+                    setColor(if (app.packageName in activeDots) accentColor else 0x00000000)
                 }
             }
             itemWrap.addView(iv)
@@ -717,6 +981,7 @@ class MainActivity : AppCompatActivity() {
 
 class AppGridAdapter(
     private val items: List<AppEntry>,
+    var showLabels: Boolean,
     private val onClick: (AppEntry, View) -> Unit
 ) : RecyclerView.Adapter<AppGridAdapter.VH>() {
 
@@ -752,6 +1017,7 @@ class AppGridAdapter(
         val app = items[position]
         holder.icon.setImageDrawable(app.icon)
         holder.label.text = app.label
+        holder.label.visibility = if (showLabels) View.VISIBLE else View.GONE
         holder.root.setOnClickListener { onClick(app, holder.icon) }
     }
 }
