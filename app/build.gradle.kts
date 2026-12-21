@@ -11,15 +11,36 @@ android {
         applicationId = "com.bos.demit.launcher"
         minSdk = 24
         targetSdk = 34
-        versionCode = 3
-        versionName = "1.0.3"
+        versionCode = 4
+        versionName = "1.0.4"
+    }
+
+    signingConfigs {
+        create("release") {
+            storeFile = file("demit_release.jks")
+            storePassword = System.getenv("KEYSTORE_PASS") ?: "demit123"
+            keyAlias = System.getenv("KEY_ALIAS") ?: "demitkey"
+            keyPassword = System.getenv("KEY_PASS") ?: "demit123"
+        }
     }
 
     buildTypes {
-        release {
+        getByName("debug") {
+            signingConfig = signingConfigs.getByName("release")
+        }
+        getByName("release") {
             isMinifyEnabled = false
+            signingConfig = signingConfigs.getByName("release")
         }
     }
+
+    applicationVariants.all {
+        outputs.all {
+            val out = this as com.android.build.gradle.internal.api.BaseVariantOutputImpl
+            out.outputFileName = "DEMIT_LAUNCHER_V${versionName}.apk"
+        }
+    }
+
     compileOptions {
         sourceCompatibility = JavaVersion.VERSION_17
         targetCompatibility = JavaVersion.VERSION_17

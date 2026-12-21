@@ -17,10 +17,10 @@ jobs:
       - uses: gradle/actions/setup-gradle@v4
         with:
           gradle-version: '8.7'
-      - name: Build Debug APK
-        run: gradle assembleDebug --no-daemon
+      - name: Build Signed Release APK
+        run: gradle assembleRelease --no-daemon
       - name: Upload APK
         uses: actions/upload-artifact@v4
         with:
-          name: DEMIT_LAUNCHER_V1.0.3
-          path: app/build/outputs/apk/debug/app-debug.apk
+          name: DEMIT_LAUNCHER_V1.0.4
+          path: app/build/outputs/apk/release/*.apk
