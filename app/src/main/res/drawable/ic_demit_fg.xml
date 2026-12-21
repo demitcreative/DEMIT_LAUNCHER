@@ -1,0 +1,24 @@
+<vector xmlns:android="http://schemas.android.com/apk/res/android"
+    android:width="108dp"
+    android:height="108dp"
+    android:viewportWidth="108"
+    android:viewportHeight="108">
+    <!-- Portal Rounded Square Cyan -->
+    <path
+        android:fillColor="#00000000"
+        android:strokeColor="#38BDF8"
+        android:strokeWidth="5"
+        android:pathData="M30,48 L78,48 Q84,48 84,54 L84,78 Q84,84 78,84 L30,84 Q24,84 24,78 L24,54 Q24,48 30,48 Z" />
+    <!-- Dock Dots inside portal -->
+    <path android:fillColor="#38BDF8" android:pathData="M42,74 a2.5,2.5 0 1,0 0.01,0z" />
+    <path android:fillColor="#FFFFFF" android:pathData="M50,74 a2.5,2.5 0 1,0 0.01,0z" />
+    <path android:fillColor="#FFFFFF" android:pathData="M58,74 a2.5,2.5 0 1,0 0.01,0z" />
+    <path android:fillColor="#FFFFFF" android:pathData="M66,74 a2.5,2.5 0 1,0 0.01,0z" />
+    <!-- White Ghost emerging upward from portal -->
+    <path
+        android:fillColor="#FFFFFF"
+        android:pathData="M54,24 C42,24 36,33 36,44 L36,60 Q41,55 45,60 Q49,55 54,60 Q59,55 63,60 Q67,55 72,60 L72,44 C72,33 66,24 54,24 Z" />
+    <!-- Eyes -->
+    <path android:fillColor="#0B1221" android:pathData="M47,41 a3.2,4.2 0 1,0 0.01,0z" />
+    <path android:fillColor="#0B1221" android:pathData="M61,41 a3.2,4.2 0 1,0 0.01,0z" />
+</vector>

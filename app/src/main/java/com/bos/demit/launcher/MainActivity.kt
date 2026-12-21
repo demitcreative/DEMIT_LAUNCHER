@@ -40,6 +40,7 @@ import android.widget.FrameLayout
 import android.widget.ImageView
 import android.widget.LinearLayout
 import android.widget.ProgressBar
+import android.widget.ScrollView
 import android.widget.Switch
 import android.widget.TextClock
 import android.widget.TextView
@@ -86,15 +87,20 @@ class MainActivity : AppCompatActivity() {
     private lateinit var btnSort: TextView
 
     private lateinit var drawerOverlay: LinearLayout
-    private lateinit var settingsOverlay: LinearLayout
+    private lateinit var settingsOverlay: FrameLayout
     private lateinit var gestureDetector: GestureDetector
     private val uiHandler = Handler(Looper.getMainLooper())
 
+    // Preferences state
     private var accentColor = 0xFF38BDF8.toInt()
     private var drawerCols = 4
+    private var iconStyle = 0 // 0=macOS Squircle, 1=Circle, 2=Original
+    private var iconSizeDp = 50 // 42=Small, 50=Normal, 58=Large
     private var showTermuxHub = true
+    private var showQuickStrip = true
     private var showGlow = true
     private var showDrawerLabels = true
+    private var showSeconds = true
     private var sortAsc = true
     private var torchOn = false
     private var pinnedDock = mutableListOf<String>()
@@ -221,7 +227,6 @@ class MainActivity : AppCompatActivity() {
             setPadding((18 * d).toInt(), (38 * d).toInt(), (18 * d).toInt(), (20 * d).toInt())
         }
 
-        // Top mini bar
         val topBar = LinearLayout(this).apply {
             orientation = LinearLayout.HORIZONTAL
             gravity = Gravity.END or Gravity.CENTER_VERTICAL
@@ -314,7 +319,7 @@ class MainActivity : AppCompatActivity() {
         clockCard.addView(pbBattery)
         homeLayout.addView(clockCard)
 
-        // === QUICK CONTROL STRIP (WiFi, Senter, Suara, Settings HP, Reload) ===
+        // === QUICK CONTROL STRIP ===
         quickStrip = LinearLayout(this).apply {
             orientation = LinearLayout.HORIZONTAL
             gravity = Gravity.CENTER
@@ -599,6 +604,8 @@ class MainActivity : AppCompatActivity() {
         drawerAdapter = AppGridAdapter(
             filteredApps,
             showDrawerLabels,
+            iconStyle,
+            iconSizeDp,
             onClick = { app, view -> launchWithBounce(app.packageName, view) },
             onLongClick = { app -> showAppOptions(app) }
         )
@@ -620,7 +627,7 @@ class MainActivity : AppCompatActivity() {
             FrameLayout.LayoutParams.MATCH_PARENT
         ))
 
-        // === 3. SETTINGS OVERLAY ===
+        // === 3. SETTINGS OVERLAY LENGKAP (Scrollable) ===
         buildSettingsOverlay(d)
         root.addView(settingsOverlay, FrameLayout.LayoutParams(
             FrameLayout.LayoutParams.MATCH_PARENT,
@@ -742,9 +749,13 @@ class MainActivity : AppCompatActivity() {
     private fun loadPrefs() {
         accentColor = prefs.getInt("accent_color", 0xFF38BDF8.toInt())
         drawerCols = prefs.getInt("drawer_cols", 4)
+        iconStyle = prefs.getInt("icon_style", 0)
+        iconSizeDp = prefs.getInt("icon_size_dp", 50)
         showTermuxHub = prefs.getBoolean("show_termux_hub", true)
+        showQuickStrip = prefs.getBoolean("show_quick_strip", true)
         showGlow = prefs.getBoolean("show_glow", true)
         showDrawerLabels = prefs.getBoolean("show_drawer_labels", true)
+        showSeconds = prefs.getBoolean("show_seconds", true)
         val savedDock = prefs.getString("pinned_dock", "") ?: ""
         pinnedDock = if (savedDock.isNotBlank()) {
             savedDock.split(",").filter { it.isNotBlank() }.toMutableList()
@@ -761,6 +772,7 @@ class MainActivity : AppCompatActivity() {
 
         clock.setShadowLayer(24f, 0f, 0f, strokeAlpha)
         secClock.setTextColor(accentColor)
+        secClock.visibility = if (showSeconds) View.VISIBLE else View.GONE
         dateClock.setTextColor(accentColor)
         tvNet.setTextColor(accentColor)
         termuxTitle.setTextColor(accentColor)
@@ -769,6 +781,7 @@ class MainActivity : AppCompatActivity() {
         clockCard.background = makeGlass3D(30 * d, 0xCC182746.toInt(), 0xAA0A1224.toInt(), strokeAlpha)
         termuxCard.background = makeGlass3D(26 * d, 0xC414223D.toInt(), 0xA60A1222.toInt(), strokeAlpha)
         termuxCard.visibility = if (showTermuxHub) View.VISIBLE else View.GONE
+        quickStrip.visibility = if (showQuickStrip) View.VISIBLE else View.GONE
         dockContainer.background = makeGlass3D(32 * d, 0xD41D2F52.toInt(), 0xCC0B1324.toInt(), strokeAlpha)
 
         glowTop.visibility = if (showGlow) View.VISIBLE else View.GONE
@@ -787,34 +800,35 @@ class MainActivity : AppCompatActivity() {
 
         (rvApps.layoutManager as? GridLayoutManager)?.spanCount = drawerCols
         drawerAdapter.showLabels = showDrawerLabels
+        drawerAdapter.iconStyle = iconStyle
+        drawerAdapter.iconSizeDp = iconSizeDp
         drawerAdapter.notifyDataSetChanged()
         buildMacOsDock()
     }
 
     private fun buildSettingsOverlay(d: Float) {
-        settingsOverlay = LinearLayout(this).apply {
-            orientation = LinearLayout.VERTICAL
-            gravity = Gravity.CENTER
+        settingsOverlay = FrameLayout(this).apply {
             visibility = View.GONE
-            setBackgroundColor(0xCC040914.toInt())
-            setPadding((22 * d).toInt(), (40 * d).toInt(), (22 * d).toInt(), (40 * d).toInt())
+            setBackgroundColor(0xD8040914.toInt())
+            setPadding((20 * d).toInt(), (42 * d).toInt(), (20 * d).toInt(), (32 * d).toInt())
         }
 
+        val scroll = ScrollView(this)
         val card = LinearLayout(this).apply {
             orientation = LinearLayout.VERTICAL
             elevation = 16 * d
-            setPadding((20 * d).toInt(), (20 * d).toInt(), (20 * d).toInt(), (20 * d).toInt())
+            setPadding((20 * d).toInt(), (18 * d).toInt(), (20 * d).toInt(), (20 * d).toInt())
             background = makeGlass3D(26 * d, 0xF2152038.toInt(), 0xF00B1221.toInt(), 0x8838BDF8.toInt())
         }
 
         val titleRow = LinearLayout(this).apply {
             orientation = LinearLayout.HORIZONTAL
             gravity = Gravity.CENTER_VERTICAL
-            setPadding(0, 0, 0, (14 * d).toInt())
+            setPadding(0, 0, 0, (12 * d).toInt())
         }
         val title = TextView(this).apply {
-            text = "⚙ PENGATURAN LAUNCHER"
-            textSize = 13f
+            text = "⚙ PENGATURAN LENGKAP"
+            textSize = 13.5f
             typeface = Typeface.DEFAULT_BOLD
             letterSpacing = 0.08f
             setTextColor(0xFFFFFFFF.toInt())
@@ -831,25 +845,48 @@ class MainActivity : AppCompatActivity() {
         titleRow.addView(btnClose)
         card.addView(titleRow)
 
-        card.addView(TextView(this).apply {
-            text = "Warna Aksen Neon"
-            textSize = 12f
-            setTextColor(0xFF94A3B8.toInt())
-            setPadding(0, (4 * d).toInt(), 0, (6 * d).toInt())
-        })
+        fun addSection(label: String) {
+            card.addView(TextView(this).apply {
+                text = label
+                textSize = 11.5f
+                typeface = Typeface.DEFAULT_BOLD
+                setTextColor(0xFF93C5FD.toInt())
+                setPadding(0, (8 * d).toInt(), 0, (6 * d).toInt())
+            })
+        }
+
+        fun makeChoiceBtn(textLabel: String, onClick: () -> Unit): TextView {
+            return TextView(this).apply {
+                text = textLabel
+                textSize = 11.5f
+                typeface = Typeface.DEFAULT_BOLD
+                setTextColor(0xFFFFFFFF.toInt())
+                gravity = Gravity.CENTER
+                setPadding((8 * d).toInt(), (9 * d).toInt(), (8 * d).toInt(), (9 * d).toInt())
+                background = makeGlass3D(12 * d, 0xFF26354D.toInt(), 0xFF162033.toInt(), 0x5538BDF8)
+                layoutParams = LinearLayout.LayoutParams(0, LinearLayout.LayoutParams.WRAP_CONTENT, 1f).apply {
+                    marginEnd = (5 * d).toInt()
+                }
+                setOnClickListener { onClick() }
+            }
+        }
+
+        // Accent Color
+        addSection("Warna Aksen Neon")
         val colorRow = LinearLayout(this).apply {
             orientation = LinearLayout.HORIZONTAL
-            setPadding(0, 0, 0, (14 * d).toInt())
+            setPadding(0, 0, 0, (8 * d).toInt())
         }
         val colors = listOf(
-            0xFF38BDF8.toInt(),
-            0xFFA855F7.toInt(),
-            0xFF22C55E.toInt(),
-            0xFFEF4444.toInt()
+            0xFF38BDF8.toInt(), // Cyan
+            0xFFA855F7.toInt(), // Ungu
+            0xFF22C55E.toInt(), // Hijau
+            0xFFEF4444.toInt(), // Merah
+            0xFFFACC15.toInt()  // Emas
         )
         for (c in colors) {
             val dot = View(this).apply {
-                layoutParams = LinearLayout.LayoutParams((34 * d).toInt(), (34 * d).toInt()).apply {
+                layoutParams = LinearLayout.LayoutParams((32 * d).toInt(), (32 * d).toInt()).apply {
                     marginEnd = (12 * d).toInt()
                 }
                 background = GradientDrawable().apply {
@@ -867,46 +904,73 @@ class MainActivity : AppCompatActivity() {
         }
         card.addView(colorRow)
 
-        card.addView(TextView(this).apply {
-            text = "Kolom App Drawer"
-            textSize = 12f
-            setTextColor(0xFF94A3B8.toInt())
-            setPadding(0, 0, 0, (6 * d).toInt())
+        // Icon Style (macOS Squircle / Circle / Original)
+        addSection("Bentuk Ikon Aplikasi")
+        val styleRow = LinearLayout(this).apply {
+            orientation = LinearLayout.HORIZONTAL
+            setPadding(0, 0, 0, (8 * d).toInt())
+        }
+        styleRow.addView(makeChoiceBtn("macOS") {
+            iconStyle = 0
+            prefs.edit().putInt("icon_style", 0).apply()
+            applyThemeAndPrefs()
+            Toast.makeText(this, "Gaya ikon: macOS Squircle", Toast.LENGTH_SHORT).show()
         })
+        styleRow.addView(makeChoiceBtn("Bulat") {
+            iconStyle = 1
+            prefs.edit().putInt("icon_style", 1).apply()
+            applyThemeAndPrefs()
+            Toast.makeText(this, "Gaya ikon: Bulat", Toast.LENGTH_SHORT).show()
+        })
+        styleRow.addView(makeChoiceBtn("Original") {
+            iconStyle = 2
+            prefs.edit().putInt("icon_style", 2).apply()
+            applyThemeAndPrefs()
+            Toast.makeText(this, "Gaya ikon: Original", Toast.LENGTH_SHORT).show()
+        })
+        card.addView(styleRow)
+
+        // Icon Size
+        addSection("Ukuran Ikon")
+        val sizeRow = LinearLayout(this).apply {
+            orientation = LinearLayout.HORIZONTAL
+            setPadding(0, 0, 0, (8 * d).toInt())
+        }
+        for ((lbl, sz) in listOf("Kecil" to 42, "Normal" to 50, "Besar" to 58)) {
+            sizeRow.addView(makeChoiceBtn(lbl) {
+                iconSizeDp = sz
+                prefs.edit().putInt("icon_size_dp", sz).apply()
+                applyThemeAndPrefs()
+                Toast.makeText(this, "Ukuran ikon: $lbl", Toast.LENGTH_SHORT).show()
+            })
+        }
+        card.addView(sizeRow)
+
+        // Columns picker
+        addSection("Kolom App Drawer")
         val colRow = LinearLayout(this).apply {
             orientation = LinearLayout.HORIZONTAL
-            setPadding(0, 0, 0, (14 * d).toInt())
+            setPadding(0, 0, 0, (10 * d).toInt())
         }
         for (n in listOf(3, 4, 5)) {
-            val b = TextView(this).apply {
-                text = "$n Kolom"
-                textSize = 12f
-                typeface = Typeface.DEFAULT_BOLD
-                setTextColor(0xFFFFFFFF.toInt())
-                gravity = Gravity.CENTER
-                setPadding((14 * d).toInt(), (8 * d).toInt(), (14 * d).toInt(), (8 * d).toInt())
-                background = makeGlass3D(12 * d, 0xFF26354D.toInt(), 0xFF162033.toInt(), 0x5538BDF8)
-                layoutParams = LinearLayout.LayoutParams(0, LinearLayout.LayoutParams.WRAP_CONTENT, 1f).apply {
-                    marginEnd = (6 * d).toInt()
-                }
-                setOnClickListener {
-                    drawerCols = n
-                    prefs.edit().putInt("drawer_cols", n).apply()
-                    applyThemeAndPrefs()
-                    Toast.makeText(this@MainActivity, "App Drawer: $n kolom", Toast.LENGTH_SHORT).show()
-                }
-            }
-            colRow.addView(b)
+            colRow.addView(makeChoiceBtn("$n Kolom") {
+                drawerCols = n
+                prefs.edit().putInt("drawer_cols", n).apply()
+                applyThemeAndPrefs()
+                Toast.makeText(this, "App Drawer: $n kolom", Toast.LENGTH_SHORT).show()
+            })
         }
         card.addView(colRow)
 
+        // Toggles
+        addSection("Tampilan & Modul")
         fun addSwitch(label: String, checked: Boolean, onChange: (Boolean) -> Unit) {
             val sw = Switch(this).apply {
                 text = label
-                textSize = 13f
+                textSize = 12.5f
                 setTextColor(0xFFE2E8F0.toInt())
                 isChecked = checked
-                setPadding(0, (8 * d).toInt(), 0, (8 * d).toInt())
+                setPadding(0, (6 * d).toInt(), 0, (6 * d).toInt())
                 setOnCheckedChangeListener { _, isChecked -> onChange(isChecked) }
             }
             card.addView(sw)
@@ -915,6 +979,16 @@ class MainActivity : AppCompatActivity() {
         addSwitch("Tampilkan Termux Hub", showTermuxHub) {
             showTermuxHub = it
             prefs.edit().putBoolean("show_termux_hub", it).apply()
+            applyThemeAndPrefs()
+        }
+        addSwitch("Quick Control Strip", showQuickStrip) {
+            showQuickStrip = it
+            prefs.edit().putBoolean("show_quick_strip", it).apply()
+            applyThemeAndPrefs()
+        }
+        addSwitch("Detik pada Jam", showSeconds) {
+            showSeconds = it
+            prefs.edit().putBoolean("show_seconds", it).apply()
             applyThemeAndPrefs()
         }
         addSwitch("Ambient Neon Glow", showGlow) {
@@ -928,18 +1002,34 @@ class MainActivity : AppCompatActivity() {
             applyThemeAndPrefs()
         }
 
-        val footer = TextView(this).apply {
-            text = "Tip: Double-tap layar kosong untuk Settings • Tahan ikon untuk Pin Dock"
-            textSize = 10f
-            setTextColor(0xFF64748B.toInt())
+        // Reset button
+        val btnReset = TextView(this).apply {
+            text = "↺  Reset ke Default"
+            textSize = 12f
+            typeface = Typeface.DEFAULT_BOLD
+            setTextColor(0xFFFCA5A5.toInt())
             gravity = Gravity.CENTER
-            setPadding(0, (14 * d).toInt(), 0, 0)
+            setPadding(0, (10 * d).toInt(), 0, (10 * d).toInt())
+            background = makeGlass3D(14 * d, 0x667F1D1D, 0x55450A0A, 0x88EF4444.toInt())
+            layoutParams = LinearLayout.LayoutParams(
+                LinearLayout.LayoutParams.MATCH_PARENT,
+                LinearLayout.LayoutParams.WRAP_CONTENT
+            ).apply { topMargin = (14 * d).toInt() }
+            setOnClickListener {
+                prefs.edit().clear().apply()
+                loadPrefs()
+                applyThemeAndPrefs()
+                showSettings(false)
+                Toast.makeText(this@MainActivity, "Pengaturan di-reset!", Toast.LENGTH_SHORT).show()
+            }
         }
-        card.addView(footer)
+        card.addView(btnReset)
 
-        settingsOverlay.addView(card, LinearLayout.LayoutParams(
-            LinearLayout.LayoutParams.MATCH_PARENT,
-            LinearLayout.LayoutParams.WRAP_CONTENT
+        scroll.addView(card)
+        settingsOverlay.addView(scroll, FrameLayout.LayoutParams(
+            FrameLayout.LayoutParams.MATCH_PARENT,
+            FrameLayout.LayoutParams.WRAP_CONTENT,
+            Gravity.CENTER
         ))
     }
 
@@ -1100,15 +1190,24 @@ class MainActivity : AppCompatActivity() {
             if (dockApps.none { it.packageName == app.packageName }) dockApps.add(app)
         }
         val activeDots = setOf("com.termux", "com.bos.demit.filemanager", "com.bos.demit.island")
+        val tileSize = ((iconSizeDp + 4) * d).toInt()
         for (app in dockApps) {
             val itemWrap = LinearLayout(this).apply {
                 orientation = LinearLayout.VERTICAL
                 gravity = Gravity.CENTER_HORIZONTAL
             }
             val tile = FrameLayout(this).apply {
-                layoutParams = LinearLayout.LayoutParams((54 * d).toInt(), (54 * d).toInt())
-                elevation = 6 * d
-                background = makeGlass3D(16 * d, 0x44FFFFFF, 0x18FFFFFF, 0x33FFFFFF)
+                layoutParams = LinearLayout.LayoutParams(tileSize, tileSize)
+                elevation = 8 * d
+                background = when (iconStyle) {
+                    0 -> makeGlass3D(16 * d, 0xCC243554.toInt(), 0xAA0F172A.toInt(), 0x55FFFFFF)
+                    1 -> GradientDrawable().apply {
+                        shape = GradientDrawable.OVAL
+                        setColor(0x991E293B.toInt())
+                        setStroke((1 * d).toInt(), 0x55FFFFFF)
+                    }
+                    else -> null
+                }
                 setPadding((7 * d).toInt(), (7 * d).toInt(), (7 * d).toInt(), (7 * d).toInt())
                 setOnClickListener { launchWithBounce(app.packageName, it) }
                 setOnLongClickListener {
@@ -1158,11 +1257,13 @@ class MainActivity : AppCompatActivity() {
 class AppGridAdapter(
     private val items: List<AppEntry>,
     var showLabels: Boolean,
+    var iconStyle: Int,
+    var iconSizeDp: Int,
     private val onClick: (AppEntry, View) -> Unit,
     private val onLongClick: (AppEntry) -> Unit
 ) : RecyclerView.Adapter<AppGridAdapter.VH>() {
 
-    class VH(val root: LinearLayout, val icon: ImageView, val label: TextView) :
+    class VH(val root: LinearLayout, val tile: FrameLayout, val icon: ImageView, val label: TextView) :
         RecyclerView.ViewHolder(root)
 
     override fun onCreateViewHolder(parent: ViewGroup, viewType: Int): VH {
@@ -1172,10 +1273,18 @@ class AppGridAdapter(
             gravity = Gravity.CENTER_HORIZONTAL
             setPadding((6 * d).toInt(), (10 * d).toInt(), (6 * d).toInt(), (10 * d).toInt())
         }
+        val tile = FrameLayout(parent.context).apply {
+            elevation = 4 * d
+            setPadding((6 * d).toInt(), (6 * d).toInt(), (6 * d).toInt(), (6 * d).toInt())
+        }
         val icon = ImageView(parent.context).apply {
-            layoutParams = LinearLayout.LayoutParams((48 * d).toInt(), (48 * d).toInt())
+            layoutParams = FrameLayout.LayoutParams(
+                FrameLayout.LayoutParams.MATCH_PARENT,
+                FrameLayout.LayoutParams.MATCH_PARENT
+            )
             scaleType = ImageView.ScaleType.FIT_CENTER
         }
+        tile.addView(icon)
         val label = TextView(parent.context).apply {
             textSize = 11f
             setTextColor(0xFFE2E8F0.toInt())
@@ -1183,19 +1292,37 @@ class AppGridAdapter(
             maxLines = 1
             setPadding(0, (6 * d).toInt(), 0, 0)
         }
-        root.addView(icon)
+        root.addView(tile)
         root.addView(label)
-        return VH(root, icon, label)
+        return VH(root, tile, icon, label)
     }
 
     override fun getItemCount(): Int = items.size
 
     override fun onBindViewHolder(holder: VH, position: Int) {
         val app = items[position]
+        val d = holder.itemView.resources.displayMetrics.density
+        val sz = (iconSizeDp * d).toInt()
+        holder.tile.layoutParams = LinearLayout.LayoutParams(sz, sz)
+        holder.tile.background = when (iconStyle) {
+            0 -> GradientDrawable(
+                GradientDrawable.Orientation.TL_BR,
+                intArrayOf(0xCC243554.toInt(), 0xAA0F172A.toInt())
+            ).apply {
+                cornerRadius = 15 * d
+                setStroke((1 * d).toInt(), 0x44FFFFFF)
+            }
+            1 -> GradientDrawable().apply {
+                shape = GradientDrawable.OVAL
+                setColor(0x991E293B.toInt())
+                setStroke((1 * d).toInt(), 0x44FFFFFF)
+            }
+            else -> null
+        }
         holder.icon.setImageDrawable(app.icon)
         holder.label.text = app.label
         holder.label.visibility = if (showLabels) View.VISIBLE else View.GONE
-        holder.root.setOnClickListener { onClick(app, holder.icon) }
+        holder.root.setOnClickListener { onClick(app, holder.tile) }
         holder.root.setOnLongClickListener {
             onLongClick(app)
             true
