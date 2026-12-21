@@ -34,6 +34,8 @@ import android.view.MotionEvent
 import android.view.View
 import android.view.ViewGroup
 import android.view.WindowManager
+import androidx.core.view.WindowCompat
+import androidx.core.view.WindowInsetsControllerCompat
 import android.view.animation.OvershootInterpolator
 import android.widget.EditText
 import android.widget.FrameLayout
@@ -142,8 +144,22 @@ class MainActivity : AppCompatActivity() {
         loadPrefs()
 
         window.addFlags(WindowManager.LayoutParams.FLAG_SHOW_WALLPAPER)
+        WindowCompat.setDecorFitsSystemWindows(window, false)
         window.statusBarColor = Color.TRANSPARENT
         window.navigationBarColor = Color.TRANSPARENT
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q) {
+            window.isStatusBarContrastEnforced = false
+            window.isNavigationBarContrastEnforced = false
+        }
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.P) {
+            window.attributes = window.attributes.apply {
+                layoutInDisplayCutoutMode = WindowManager.LayoutParams.LAYOUT_IN_DISPLAY_CUTOUT_MODE_SHORT_EDGES
+            }
+        }
+        WindowInsetsControllerCompat(window, window.decorView).apply {
+            isAppearanceLightStatusBars = false
+            isAppearanceLightNavigationBars = false
+        }
 
         val d = resources.displayMetrics.density
 
@@ -229,9 +245,20 @@ class MainActivity : AppCompatActivity() {
 
         val topBar = LinearLayout(this).apply {
             orientation = LinearLayout.HORIZONTAL
-            gravity = Gravity.END or Gravity.CENTER_VERTICAL
-            setPadding(0, 0, 0, (8 * d).toInt())
+            gravity = Gravity.CENTER_VERTICAL
+            setPadding(0, (8 * d).toInt(), 0, (8 * d).toInt())
         }
+        val osBadge = TextView(this).apply {
+            text = "◆ DEMIT OS  •  V1.1.2"
+            textSize = 10.5f
+            typeface = Typeface.DEFAULT_BOLD
+            letterSpacing = 0.12f
+            setTextColor(0xFFE2E8F0.toInt())
+            setPadding((12 * d).toInt(), (6 * d).toInt(), (12 * d).toInt(), (6 * d).toInt())
+            background = makeGlass3D(14 * d, 0x99111C33.toInt(), 0x77091020.toInt(), 0x6638BDF8)
+        }
+        topBar.addView(osBadge)
+        topBar.addView(View(this), LinearLayout.LayoutParams(0, 1, 1f))
         val btnSettings = TextView(this).apply {
             text = "⚙"
             textSize = 18f
@@ -251,7 +278,7 @@ class MainActivity : AppCompatActivity() {
             orientation = LinearLayout.VERTICAL
             gravity = Gravity.CENTER_HORIZONTAL
             setPadding((22 * d).toInt(), (18 * d).toInt(), (22 * d).toInt(), (16 * d).toInt())
-            elevation = 16 * d
+            elevation = 24 * d
         }
         attachPressEffect(clockCard)
 
@@ -366,7 +393,7 @@ class MainActivity : AppCompatActivity() {
         termuxCard = LinearLayout(this).apply {
             orientation = LinearLayout.VERTICAL
             setPadding((16 * d).toInt(), (14 * d).toInt(), (16 * d).toInt(), (14 * d).toInt())
-            elevation = 14 * d
+            elevation = 28 * d
         }
         attachPressEffect(termuxCard)
 
@@ -523,7 +550,7 @@ class MainActivity : AppCompatActivity() {
         dockContainer = LinearLayout(this).apply {
             orientation = LinearLayout.HORIZONTAL
             gravity = Gravity.CENTER
-            elevation = 20 * d
+            elevation = 28 * d
             setPadding((12 * d).toInt(), (10 * d).toInt(), (12 * d).toInt(), (8 * d).toInt())
         }
         homeLayout.addView(dockContainer, LinearLayout.LayoutParams(
@@ -724,25 +751,31 @@ class MainActivity : AppCompatActivity() {
         val d = resources.displayMetrics.density
         val shadow = GradientDrawable().apply {
             cornerRadius = radiusPx
-            setColor(0x55000000)
+            setColor(0x88000000.toInt())
         }
         val body = GradientDrawable(
             GradientDrawable.Orientation.TL_BR,
             intArrayOf(topCol, botCol)
         ).apply {
             cornerRadius = radiusPx
-            setStroke((1.3f * d).toInt(), rimCol)
+            setStroke((1.5f * d).toInt(), rimCol)
         }
-        val highlight = GradientDrawable(
+        val innerHighlight = GradientDrawable(
             GradientDrawable.Orientation.TOP_BOTTOM,
-            intArrayOf(0x38FFFFFF, 0x00FFFFFF)
+            intArrayOf(0x55FFFFFF, 0x0DFFFFFF, 0x00FFFFFF)
         ).apply {
             cornerRadius = radiusPx
         }
-        return LayerDrawable(arrayOf(shadow, body, highlight)).apply {
-            setLayerInset(0, 0, (3 * d).toInt(), 0, 0)
-            setLayerInset(1, 0, 0, 0, (3 * d).toInt())
-            setLayerInset(2, (2 * d).toInt(), (1 * d).toInt(), (2 * d).toInt(), (18 * d).toInt())
+        val topRim = GradientDrawable().apply {
+            cornerRadius = radiusPx
+            setColor(0x00000000)
+            setStroke((1 * d).toInt(), 0x44FFFFFF)
+        }
+        return LayerDrawable(arrayOf(shadow, body, innerHighlight, topRim)).apply {
+            setLayerInset(0, (1 * d).toInt(), (5 * d).toInt(), (1 * d).toInt(), 0)
+            setLayerInset(1, 0, 0, 0, (5 * d).toInt())
+            setLayerInset(2, (2 * d).toInt(), (1.5f * d).toInt(), (2 * d).toInt(), (24 * d).toInt())
+            setLayerInset(3, (1.5f * d).toInt(), (1.5f * d).toInt(), (1.5f * d).toInt(), (6 * d).toInt())
         }
     }
 
@@ -816,7 +849,7 @@ class MainActivity : AppCompatActivity() {
         val scroll = ScrollView(this)
         val card = LinearLayout(this).apply {
             orientation = LinearLayout.VERTICAL
-            elevation = 16 * d
+            elevation = 24 * d
             setPadding((20 * d).toInt(), (18 * d).toInt(), (20 * d).toInt(), (20 * d).toInt())
             background = makeGlass3D(26 * d, 0xF2152038.toInt(), 0xF00B1221.toInt(), 0x8838BDF8.toInt())
         }
