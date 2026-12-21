@@ -22,5 +22,5 @@ jobs:
       - name: Upload APK
         uses: actions/upload-artifact@v4
         with:
-          name: DEMIT_LAUNCHER_V1.0.4
+          name: DEMIT_LAUNCHER_V1.0.5
           path: app/build/outputs/apk/release/*.apk

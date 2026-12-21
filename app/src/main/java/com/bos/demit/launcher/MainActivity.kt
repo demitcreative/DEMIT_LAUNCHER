@@ -1,5 +1,7 @@
 package com.bos.demit.launcher
 
+import android.animation.ObjectAnimator
+import android.animation.ValueAnimator
 import android.content.BroadcastReceiver
 import android.content.ClipData
 import android.content.ClipboardManager
@@ -10,9 +12,13 @@ import android.graphics.Color
 import android.graphics.Typeface
 import android.graphics.drawable.Drawable
 import android.graphics.drawable.GradientDrawable
+import android.net.ConnectivityManager
+import android.net.NetworkCapabilities
 import android.os.BatteryManager
 import android.os.Build
 import android.os.Bundle
+import android.os.Handler
+import android.os.Looper
 import android.text.Editable
 import android.text.TextWatcher
 import android.view.GestureDetector
@@ -26,6 +32,7 @@ import android.widget.EditText
 import android.widget.FrameLayout
 import android.widget.ImageView
 import android.widget.LinearLayout
+import android.widget.ProgressBar
 import android.widget.TextClock
 import android.widget.TextView
 import android.widget.Toast
@@ -47,10 +54,23 @@ class MainActivity : AppCompatActivity() {
     private val filteredApps = mutableListOf<AppEntry>()
     private lateinit var drawerAdapter: AppGridAdapter
     private lateinit var tvBattery: TextView
+    private lateinit var pbBattery: ProgressBar
+    private lateinit var tvNet: TextView
     private lateinit var tvTermuxStatus: TextView
+    private lateinit var tvDaemonDot: View
+    private lateinit var tvDaemonLabel: TextView
     private lateinit var drawerOverlay: LinearLayout
     private lateinit var dockContainer: LinearLayout
     private lateinit var gestureDetector: GestureDetector
+    private val uiHandler = Handler(Looper.getMainLooper())
+
+    private val liveTicker = object : Runnable {
+        override fun run() {
+            refreshTermuxStatus()
+            refreshNetworkStatus()
+            uiHandler.postDelayed(this, 3000)
+        }
+    }
 
     private val batteryReceiver = object : BroadcastReceiver() {
         override fun onReceive(context: Context?, intent: Intent?) {
@@ -58,8 +78,19 @@ class MainActivity : AppCompatActivity() {
             val level = intent.getIntExtra(BatteryManager.EXTRA_LEVEL, -1)
             val scale = intent.getIntExtra(BatteryManager.EXTRA_SCALE, -1)
             val temp = intent.getIntExtra(BatteryManager.EXTRA_TEMPERATURE, 0) / 10f
+            val status = intent.getIntExtra(BatteryManager.EXTRA_STATUS, -1)
+            val charging = status == BatteryManager.BATTERY_STATUS_CHARGING ||
+                    status == BatteryManager.BATTERY_STATUS_FULL
             val pct = if (level >= 0 && scale > 0) (level * 100) / scale else 0
-            tvBattery.text = "🔋 $pct%  •  🌡️ ${temp}°C"
+            val bolt = if (charging) "⚡" else "🔋"
+            tvBattery.text = "$bolt $pct%  •  ${temp}°C"
+            pbBattery.progress = pct
+            val barColor = when {
+                pct >= 50 -> 0xFF38BDF8.toInt()
+                pct >= 20 -> 0xFFFACC15.toInt()
+                else -> 0xFFEF4444.toInt()
+            }
+            pbBattery.progressDrawable.setColorFilter(barColor, android.graphics.PorterDuff.Mode.SRC_IN)
         }
     }
 
@@ -72,7 +103,6 @@ class MainActivity : AppCompatActivity() {
 
         val d = resources.displayMetrics.density
 
-        // Gesture Swipe Up (buka drawer) & Swipe Down (tutup drawer)
         gestureDetector = GestureDetector(this, object : GestureDetector.SimpleOnGestureListener() {
             override fun onFling(
                 e1: MotionEvent?,
@@ -83,7 +113,7 @@ class MainActivity : AppCompatActivity() {
                 if (e1 == null) return false
                 val diffY = e2.y - e1.y
                 val diffX = e2.x - e1.x
-                if (abs(diffY) > abs(diffX) && abs(diffY) > 120 && abs(velocityY) > 120) {
+                if (abs(diffY) > abs(diffX) && abs(diffY) > 110 && abs(velocityY) > 110) {
                     if (diffY < 0 && drawerOverlay.visibility != View.VISIBLE) {
                         showDrawer(true)
                         return true
@@ -97,72 +127,157 @@ class MainActivity : AppCompatActivity() {
         })
 
         val root = FrameLayout(this).apply {
-            setBackgroundColor(0x66060B18.toInt())
+            setBackgroundColor(0x5A040914.toInt())
+        }
+
+        // === AMBIENT NEON GLOW ORBS (biar hidup & nggak flat) ===
+        val glowTop = View(this).apply {
+            background = GradientDrawable().apply {
+                shape = GradientDrawable.OVAL
+                gradientType = GradientDrawable.RADIAL_GRADIENT
+                gradientRadius = 260 * d
+                colors = intArrayOf(0x440EA5E9.toInt(), 0x000EA5E9)
+            }
+        }
+        val glowLpTop = FrameLayout.LayoutParams((360 * d).toInt(), (360 * d).toInt()).apply {
+            gravity = Gravity.TOP or Gravity.END
+            topMargin = (-80 * d).toInt()
+            marginEnd = (-80 * d).toInt()
+        }
+        root.addView(glowTop, glowLpTop)
+        ObjectAnimator.ofFloat(glowTop, View.ALPHA, 0.35f, 0.9f).apply {
+            duration = 3200
+            repeatMode = ValueAnimator.REVERSE
+            repeatCount = ValueAnimator.INFINITE
+            start()
+        }
+
+        val glowBottom = View(this).apply {
+            background = GradientDrawable().apply {
+                shape = GradientDrawable.OVAL
+                gradientType = GradientDrawable.RADIAL_GRADIENT
+                gradientRadius = 240 * d
+                colors = intArrayOf(0x3338BDF8.toInt(), 0x0038BDF8)
+            }
+        }
+        val glowLpBot = FrameLayout.LayoutParams((320 * d).toInt(), (320 * d).toInt()).apply {
+            gravity = Gravity.BOTTOM or Gravity.START
+            bottomMargin = (-60 * d).toInt()
+            marginStart = (-60 * d).toInt()
+        }
+        root.addView(glowBottom, glowLpBot)
+        ObjectAnimator.ofFloat(glowBottom, View.ALPHA, 0.25f, 0.75f).apply {
+            duration = 4100
+            repeatMode = ValueAnimator.REVERSE
+            repeatCount = ValueAnimator.INFINITE
+            start()
         }
 
         // === 1. HOME SCREEN ===
         val homeLayout = LinearLayout(this).apply {
             orientation = LinearLayout.VERTICAL
-            setPadding((20 * d).toInt(), (48 * d).toInt(), (20 * d).toInt(), (28 * d).toInt())
+            setPadding((18 * d).toInt(), (44 * d).toInt(), (18 * d).toInt(), (24 * d).toInt())
         }
 
-        // Glass Card Jam & Status Baterai (upgraded neon border)
+        // Glass Card Jam (dengan detik, network & bar baterai)
         val clockCard = LinearLayout(this).apply {
             orientation = LinearLayout.VERTICAL
             gravity = Gravity.CENTER_HORIZONTAL
-            setPadding((22 * d).toInt(), (20 * d).toInt(), (22 * d).toInt(), (20 * d).toInt())
+            setPadding((22 * d).toInt(), (18 * d).toInt(), (22 * d).toInt(), (16 * d).toInt())
+            elevation = 10 * d
             background = GradientDrawable(
                 GradientDrawable.Orientation.TL_BR,
-                intArrayOf(0x99111C33.toInt(), 0x800B1222.toInt())
+                intArrayOf(0xB8111D38.toInt(), 0x990A1224.toInt())
             ).apply {
-                cornerRadius = 28 * d
-                setStroke((1.4f * d).toInt(), 0x7738BDF8)
+                cornerRadius = 30 * d
+                setStroke((1.5f * d).toInt(), 0x8838BDF8.toInt())
             }
+        }
+        attachPressEffect(clockCard)
+
+        val clockRow = LinearLayout(this).apply {
+            orientation = LinearLayout.HORIZONTAL
+            gravity = Gravity.BOTTOM or Gravity.CENTER_HORIZONTAL
         }
 
         val clock = TextClock(this).apply {
             format24Hour = "HH:mm"
             format12Hour = "hh:mm"
-            textSize = 52f
+            textSize = 54f
             typeface = Typeface.DEFAULT_BOLD
             setTextColor(0xFFFFFFFF.toInt())
-            gravity = Gravity.CENTER
-            setShadowLayer(16f, 0f, 0f, 0x8838BDF8.toInt())
+            setShadowLayer(20f, 0f, 0f, 0xAA38BDF8.toInt())
         }
+
+        val secClock = TextClock(this).apply {
+            format24Hour = ":ss"
+            format12Hour = ":ss"
+            textSize = 20f
+            typeface = Typeface.MONOSPACE
+            setTextColor(0xFF38BDF8.toInt())
+            setPadding((2 * d).toInt(), 0, 0, (10 * d).toInt())
+        }
+        clockRow.addView(clock)
+        clockRow.addView(secClock)
 
         val dateClock = TextClock(this).apply {
             format24Hour = "EEEE, dd MMM yyyy"
             format12Hour = "EEEE, dd MMM yyyy"
-            textSize = 14f
+            textSize = 13f
+            letterSpacing = 0.04f
             setTextColor(0xFF93C5FD.toInt())
             gravity = Gravity.CENTER
         }
 
-        tvBattery = TextView(this).apply {
-            text = "🔋 --%  •  🌡️ --°C"
-            textSize = 12f
-            setTextColor(0xFFE2E8F0.toInt())
+        val statusRow = LinearLayout(this).apply {
+            orientation = LinearLayout.HORIZONTAL
             gravity = Gravity.CENTER
-            setPadding(0, (8 * d).toInt(), 0, 0)
+            setPadding(0, (10 * d).toInt(), 0, (6 * d).toInt())
         }
 
-        clockCard.addView(clock)
+        tvBattery = TextView(this).apply {
+            text = "🔋 --%  •  --°C"
+            textSize = 11.5f
+            setTextColor(0xFFE2E8F0.toInt())
+        }
+
+        tvNet = TextView(this).apply {
+            text = "  •  NET --"
+            textSize = 11.5f
+            setTextColor(0xFF38BDF8.toInt())
+        }
+        statusRow.addView(tvBattery)
+        statusRow.addView(tvNet)
+
+        pbBattery = ProgressBar(this, null, android.R.attr.progressBarStyleHorizontal).apply {
+            max = 100
+            progress = 50
+            layoutParams = LinearLayout.LayoutParams(
+                LinearLayout.LayoutParams.MATCH_PARENT, (4 * d).toInt()
+            ).apply { topMargin = (2 * d).toInt() }
+        }
+
+        clockCard.addView(clockRow)
         clockCard.addView(dateClock)
-        clockCard.addView(tvBattery)
+        clockCard.addView(statusRow)
+        clockCard.addView(pbBattery)
         homeLayout.addView(clockCard)
 
-        // === TERMUX HUB CARD (v1.0.3 upgraded) ===
+        // === TERMUX HUB CARD (live heartbeat + glowing border) ===
         val termuxCard = LinearLayout(this).apply {
             orientation = LinearLayout.VERTICAL
             setPadding((16 * d).toInt(), (14 * d).toInt(), (16 * d).toInt(), (14 * d).toInt())
+            elevation = 8 * d
             background = GradientDrawable(
                 GradientDrawable.Orientation.TL_BR,
-                intArrayOf(0x990F172A.toInt(), 0x880B1325.toInt())
+                intArrayOf(0xB30F1A30.toInt(), 0x990A1222.toInt())
             ).apply {
-                cornerRadius = 24 * d
-                setStroke((1.2f * d).toInt(), 0x6638BDF8)
+                cornerRadius = 26 * d
+                setStroke((1.3f * d).toInt(), 0x7738BDF8)
             }
         }
+        attachPressEffect(termuxCard)
+
         val termuxLp = LinearLayout.LayoutParams(
             LinearLayout.LayoutParams.MATCH_PARENT,
             LinearLayout.LayoutParams.WRAP_CONTENT
@@ -175,18 +290,36 @@ class MainActivity : AppCompatActivity() {
 
         val termuxTitle = TextView(this).apply {
             text = "⚡ TERMUX HUB"
-            textSize = 12f
+            textSize = 11.5f
             typeface = Typeface.DEFAULT_BOLD
             letterSpacing = 0.08f
             setTextColor(0xFF38BDF8.toInt())
             layoutParams = LinearLayout.LayoutParams(0, LinearLayout.LayoutParams.WRAP_CONTENT, 1f)
         }
 
+        tvDaemonDot = View(this).apply {
+            layoutParams = LinearLayout.LayoutParams((7 * d).toInt(), (7 * d).toInt()).apply {
+                marginEnd = (5 * d).toInt()
+            }
+            background = GradientDrawable().apply {
+                shape = GradientDrawable.OVAL
+                setColor(0xFF64748B.toInt())
+            }
+        }
+
+        tvDaemonLabel = TextView(this).apply {
+            text = "OFF"
+            textSize = 10f
+            typeface = Typeface.DEFAULT_BOLD
+            setTextColor(0xFF94A3B8.toInt())
+            setPadding(0, 0, (10 * d).toInt(), 0)
+        }
+
         val btnRefresh = TextView(this).apply {
             text = "↻"
             textSize = 16f
             setTextColor(0xFF93C5FD.toInt())
-            setPadding((8 * d).toInt(), 0, (10 * d).toInt(), 0)
+            setPadding((6 * d).toInt(), 0, (8 * d).toInt(), 0)
             setOnClickListener {
                 refreshTermuxStatus()
                 Toast.makeText(this@MainActivity, "Status diperbarui", Toast.LENGTH_SHORT).show()
@@ -195,33 +328,46 @@ class MainActivity : AppCompatActivity() {
 
         val btnCopy = TextView(this).apply {
             text = "COPY"
-            textSize = 10f
+            textSize = 9.5f
             typeface = Typeface.DEFAULT_BOLD
             setTextColor(0xFFE2E8F0.toInt())
             setPadding((8 * d).toInt(), (3 * d).toInt(), (8 * d).toInt(), (3 * d).toInt())
             background = GradientDrawable().apply {
                 cornerRadius = 8 * d
                 setColor(0xFF1E293B.toInt())
-                setStroke((1 * d).toInt(), 0x4438BDF8)
+                setStroke((1 * d).toInt(), 0x5538BDF8)
             }
             setOnClickListener {
                 val cm = getSystemService(Context.CLIPBOARD_SERVICE) as ClipboardManager
                 cm.setPrimaryClip(ClipData.newPlainText("TermuxStatus", tvTermuxStatus.text))
-                Toast.makeText(this@MainActivity, "Status disalin!", Toast.LENGTH_SHORT).show()
+                Toast.makeText(this@MainActivity, "Log disalin!", Toast.LENGTH_SHORT).show()
             }
         }
 
         headerRow.addView(termuxTitle)
+        headerRow.addView(tvDaemonDot)
+        headerRow.addView(tvDaemonLabel)
         headerRow.addView(btnRefresh)
         headerRow.addView(btnCopy)
 
         tvTermuxStatus = TextView(this).apply {
             text = "Memuat status..."
-            textSize = 11.5f
+            textSize = 11f
             typeface = Typeface.MONOSPACE
             setTextColor(0xFFE2E8F0.toInt())
             maxLines = 3
-            setPadding(0, (8 * d).toInt(), 0, (10 * d).toInt())
+            setPadding((10 * d).toInt(), (8 * d).toInt(), (10 * d).toInt(), (8 * d).toInt())
+            background = GradientDrawable().apply {
+                cornerRadius = 12 * d
+                setColor(0x55060C18.toInt())
+            }
+        }
+        val statusLp = LinearLayout.LayoutParams(
+            LinearLayout.LayoutParams.MATCH_PARENT,
+            LinearLayout.LayoutParams.WRAP_CONTENT
+        ).apply {
+            topMargin = (8 * d).toInt()
+            bottomMargin = (10 * d).toInt()
         }
 
         val btnRow = LinearLayout(this).apply {
@@ -229,37 +375,39 @@ class MainActivity : AppCompatActivity() {
             gravity = Gravity.CENTER
         }
 
-        fun makeTermuxBtn(label: String, color: Int, onClick: () -> Unit): TextView {
+        fun makeTermuxBtn(label: String, color: Int, strokeColor: Int, onClick: () -> Unit): TextView {
             return TextView(this).apply {
                 text = label
                 textSize = 11f
                 typeface = Typeface.DEFAULT_BOLD
                 setTextColor(0xFFFFFFFF.toInt())
                 gravity = Gravity.CENTER
-                setPadding((10 * d).toInt(), (8 * d).toInt(), (10 * d).toInt(), (8 * d).toInt())
+                setPadding((10 * d).toInt(), (9 * d).toInt(), (10 * d).toInt(), (9 * d).toInt())
                 background = GradientDrawable().apply {
                     cornerRadius = 14 * d
                     setColor(color)
+                    setStroke((1 * d).toInt(), strokeColor)
                 }
                 layoutParams = LinearLayout.LayoutParams(0, LinearLayout.LayoutParams.WRAP_CONTENT, 1f).apply {
                     setMargins((3 * d).toInt(), 0, (3 * d).toInt(), 0)
                 }
+                attachPressEffect(this)
                 setOnClickListener { onClick() }
             }
         }
 
-        btnRow.addView(makeTermuxBtn("Termux", 0xFF1E293B.toInt()) {
+        btnRow.addView(makeTermuxBtn("Termux", 0xFF1E293B.toInt(), 0x5538BDF8) {
             packageManager.getLaunchIntentForPackage("com.termux")?.let { startActivity(it) }
         })
-        btnRow.addView(makeTermuxBtn("demit.sh", 0xFF0284C7.toInt()) {
+        btnRow.addView(makeTermuxBtn("demit.sh", 0xFF0284C7.toInt(), 0xAA38BDF8.toInt()) {
             runTermuxCommand("/data/data/com.termux/files/usr/bin/bash", arrayOf("-lc", "~/demit.sh"), false)
         })
-        btnRow.addView(makeTermuxBtn("Daemon", 0xFF0F766E.toInt()) {
+        btnRow.addView(makeTermuxBtn("Daemon", 0xFF0F766E.toInt(), 0xAA2DD4BF.toInt()) {
             runTermuxCommand("/data/data/com.termux/files/usr/bin/bash", arrayOf("-lc", "nohup ~/.demit/daemon.sh >/dev/null 2>&1 &"), true)
         })
 
         termuxCard.addView(headerRow)
-        termuxCard.addView(tvTermuxStatus)
+        termuxCard.addView(tvTermuxStatus, statusLp)
         termuxCard.addView(btnRow)
         homeLayout.addView(termuxCard, termuxLp)
 
@@ -268,30 +416,30 @@ class MainActivity : AppCompatActivity() {
             LinearLayout.LayoutParams.MATCH_PARENT, 0, 1f
         ))
 
-        // Petunjuk Swipe Up (tipis & elegan)
         val swipeHint = TextView(this).apply {
-            text = "⌃  SWIPE ATAS UNTUK SEMUA APLIKASI"
+            text = "⌃  SWIPE ATAS  •  APP DRAWER"
             textSize = 10f
             typeface = Typeface.DEFAULT_BOLD
-            letterSpacing = 0.1f
-            setTextColor(0xAA93C5FD.toInt())
+            letterSpacing = 0.12f
+            setTextColor(0xBB93C5FD.toInt())
             gravity = Gravity.CENTER
             setPadding((14 * d).toInt(), (6 * d).toInt(), (14 * d).toInt(), (10 * d).toInt())
             setOnClickListener { showDrawer(true) }
         }
         homeLayout.addView(swipeHint)
 
-        // macOS Floating Dock (upgraded neon glass)
+        // macOS Floating Dock (elevated neon glass)
         dockContainer = LinearLayout(this).apply {
             orientation = LinearLayout.HORIZONTAL
             gravity = Gravity.CENTER
+            elevation = 14 * d
             setPadding((14 * d).toInt(), (10 * d).toInt(), (14 * d).toInt(), (8 * d).toInt())
             background = GradientDrawable(
                 GradientDrawable.Orientation.TOP_BOTTOM,
-                intArrayOf(0xAA16223B.toInt(), 0xAA0C1426.toInt())
+                intArrayOf(0xC2172540.toInt(), 0xC20C1426.toInt())
             ).apply {
-                cornerRadius = 30 * d
-                setStroke((1.4f * d).toInt(), 0x7738BDF8)
+                cornerRadius = 32 * d
+                setStroke((1.5f * d).toInt(), 0x8838BDF8.toInt())
             }
         }
         homeLayout.addView(dockContainer, LinearLayout.LayoutParams(
@@ -308,7 +456,7 @@ class MainActivity : AppCompatActivity() {
         drawerOverlay = LinearLayout(this).apply {
             orientation = LinearLayout.VERTICAL
             visibility = View.GONE
-            setBackgroundColor(0xEB070D1B.toInt())
+            setBackgroundColor(0xEE060B18.toInt())
             setPadding((16 * d).toInt(), (44 * d).toInt(), (16 * d).toInt(), (20 * d).toInt())
         }
 
@@ -328,7 +476,7 @@ class MainActivity : AppCompatActivity() {
             background = GradientDrawable().apply {
                 cornerRadius = 22 * d
                 setColor(0xFF162033.toInt())
-                setStroke((1.2f * d).toInt(), 0x5538BDF8)
+                setStroke((1.3f * d).toInt(), 0x6638BDF8)
             }
         }
         drawerHeader.addView(etSearch, LinearLayout.LayoutParams(0, LinearLayout.LayoutParams.WRAP_CONTENT, 1f))
@@ -378,6 +526,17 @@ class MainActivity : AppCompatActivity() {
         registerReceiver(batteryReceiver, IntentFilter(Intent.ACTION_BATTERY_CHANGED))
     }
 
+    private fun attachPressEffect(view: View) {
+        view.setOnTouchListener { v, event ->
+            when (event.action) {
+                MotionEvent.ACTION_DOWN -> v.animate().scaleX(0.97f).scaleY(0.97f).setDuration(90).start()
+                MotionEvent.ACTION_UP, MotionEvent.ACTION_CANCEL ->
+                    v.animate().scaleX(1f).scaleY(1f).setDuration(140).setInterpolator(OvershootInterpolator()).start()
+            }
+            false
+        }
+    }
+
     override fun dispatchTouchEvent(ev: MotionEvent): Boolean {
         gestureDetector.onTouchEvent(ev)
         return super.dispatchTouchEvent(ev)
@@ -385,7 +544,28 @@ class MainActivity : AppCompatActivity() {
 
     override fun onResume() {
         super.onResume()
-        refreshTermuxStatus()
+        uiHandler.post(liveTicker)
+    }
+
+    override fun onPause() {
+        super.onPause()
+        uiHandler.removeCallbacks(liveTicker)
+    }
+
+    private fun refreshNetworkStatus() {
+        try {
+            val cm = getSystemService(Context.CONNECTIVITY_SERVICE) as ConnectivityManager
+            val net = cm.activeNetwork
+            val caps = cm.getNetworkCapabilities(net)
+            tvNet.text = when {
+                caps == null -> "  •  OFFLINE"
+                caps.hasTransport(NetworkCapabilities.TRANSPORT_WIFI) -> "  •  WiFi"
+                caps.hasTransport(NetworkCapabilities.TRANSPORT_CELLULAR) -> "  •  4G/5G"
+                else -> "  •  ONLINE"
+            }
+        } catch (_: Exception) {
+            tvNet.text = ""
+        }
     }
 
     private fun refreshTermuxStatus() {
@@ -400,6 +580,17 @@ class MainActivity : AppCompatActivity() {
         } catch (_: Exception) {
             tvTermuxStatus.text = "IDLE / izin storage belum aktif"
         }
+
+        // Cek Daemon heartbeat
+        try {
+            val hb = File("/sdcard/Download/DEMIT_BUILD/daemon.heartbeat")
+            val alive = hb.exists() && (System.currentTimeMillis() - hb.lastModified()) < 15000
+            (tvDaemonDot.background as? GradientDrawable)?.setColor(
+                if (alive) 0xFF22C55E.toInt() else 0xFFEF4444.toInt()
+            )
+            tvDaemonLabel.text = if (alive) "DAEMON ON" else "DAEMON OFF"
+            tvDaemonLabel.setTextColor(if (alive) 0xFF4ADE80.toInt() else 0xFFF87171.toInt())
+        } catch (_: Exception) {}
     }
 
     private fun runTermuxCommand(execPath: String, args: Array<String>, background: Boolean) {
@@ -448,6 +639,7 @@ class MainActivity : AppCompatActivity() {
 
     override fun onDestroy() {
         super.onDestroy()
+        uiHandler.removeCallbacks(liveTicker)
         try { unregisterReceiver(batteryReceiver) } catch (_: Exception) {}
     }
 
@@ -490,7 +682,7 @@ class MainActivity : AppCompatActivity() {
                 setImageDrawable(app.icon)
                 scaleType = ImageView.ScaleType.FIT_CENTER
                 setPadding((6 * d).toInt(), (4 * d).toInt(), (6 * d).toInt(), (4 * d).toInt())
-                layoutParams = LinearLayout.LayoutParams((52 * d).toInt(), (52 * d).toInt())
+                layoutParams = LinearLayout.LayoutParams((54 * d).toInt(), (54 * d).toInt())
                 setOnClickListener { launchWithBounce(app.packageName, it) }
             }
             val dot = View(this).apply {
@@ -510,8 +702,8 @@ class MainActivity : AppCompatActivity() {
 
     private fun launchWithBounce(pkg: String, view: View) {
         view.animate()
-            .scaleX(1.24f)
-            .scaleY(1.24f)
+            .scaleX(1.28f)
+            .scaleY(1.28f)
             .setDuration(110)
             .setInterpolator(OvershootInterpolator())
             .withEndAction {
