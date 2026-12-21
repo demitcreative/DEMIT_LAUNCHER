@@ -2,6 +2,7 @@ package com.bos.demit.launcher
 
 import android.animation.ObjectAnimator
 import android.animation.ValueAnimator
+import android.app.AlertDialog
 import android.content.BroadcastReceiver
 import android.content.ClipData
 import android.content.ClipboardManager
@@ -14,13 +15,17 @@ import android.graphics.Typeface
 import android.graphics.drawable.Drawable
 import android.graphics.drawable.GradientDrawable
 import android.graphics.drawable.LayerDrawable
+import android.hardware.camera2.CameraManager
+import android.media.AudioManager
 import android.net.ConnectivityManager
 import android.net.NetworkCapabilities
+import android.net.Uri
 import android.os.BatteryManager
 import android.os.Build
 import android.os.Bundle
 import android.os.Handler
 import android.os.Looper
+import android.provider.Settings
 import android.text.Editable
 import android.text.TextWatcher
 import android.view.GestureDetector
@@ -67,6 +72,7 @@ class MainActivity : AppCompatActivity() {
     private lateinit var tvDaemonLabel: TextView
     private lateinit var termuxCard: LinearLayout
     private lateinit var clockCard: LinearLayout
+    private lateinit var quickStrip: LinearLayout
     private lateinit var secClock: TextClock
     private lateinit var dateClock: TextClock
     private lateinit var clock: TextClock
@@ -76,6 +82,8 @@ class MainActivity : AppCompatActivity() {
     private lateinit var glowTop: View
     private lateinit var glowBottom: View
     private lateinit var glowMid: View
+    private lateinit var tvAppCount: TextView
+    private lateinit var btnSort: TextView
 
     private lateinit var drawerOverlay: LinearLayout
     private lateinit var settingsOverlay: LinearLayout
@@ -87,6 +95,9 @@ class MainActivity : AppCompatActivity() {
     private var showTermuxHub = true
     private var showGlow = true
     private var showDrawerLabels = true
+    private var sortAsc = true
+    private var torchOn = false
+    private var pinnedDock = mutableListOf<String>()
 
     private val liveTicker = object : Runnable {
         override fun run() {
@@ -165,7 +176,7 @@ class MainActivity : AppCompatActivity() {
             setBackgroundColor(0x52040814.toInt())
         }
 
-        // === 3 AMBIENT NEON GLOW ORBS (depth berlapis) ===
+        // === 3 AMBIENT NEON GLOW ORBS ===
         glowTop = View(this)
         root.addView(glowTop, FrameLayout.LayoutParams((360 * d).toInt(), (360 * d).toInt()).apply {
             gravity = Gravity.TOP or Gravity.END
@@ -207,13 +218,14 @@ class MainActivity : AppCompatActivity() {
         // === 1. HOME SCREEN ===
         val homeLayout = LinearLayout(this).apply {
             orientation = LinearLayout.VERTICAL
-            setPadding((18 * d).toInt(), (40 * d).toInt(), (18 * d).toInt(), (22 * d).toInt())
+            setPadding((18 * d).toInt(), (38 * d).toInt(), (18 * d).toInt(), (20 * d).toInt())
         }
 
+        // Top mini bar
         val topBar = LinearLayout(this).apply {
             orientation = LinearLayout.HORIZONTAL
             gravity = Gravity.END or Gravity.CENTER_VERTICAL
-            setPadding(0, 0, 0, (10 * d).toInt())
+            setPadding(0, 0, 0, (8 * d).toInt())
         }
         val btnSettings = TextView(this).apply {
             text = "⚙"
@@ -233,7 +245,7 @@ class MainActivity : AppCompatActivity() {
         clockCard = LinearLayout(this).apply {
             orientation = LinearLayout.VERTICAL
             gravity = Gravity.CENTER_HORIZONTAL
-            setPadding((22 * d).toInt(), (20 * d).toInt(), (22 * d).toInt(), (18 * d).toInt())
+            setPadding((22 * d).toInt(), (18 * d).toInt(), (22 * d).toInt(), (16 * d).toInt())
             elevation = 16 * d
         }
         attachPressEffect(clockCard)
@@ -246,7 +258,7 @@ class MainActivity : AppCompatActivity() {
         clock = TextClock(this).apply {
             format24Hour = "HH:mm"
             format12Hour = "hh:mm"
-            textSize = 56f
+            textSize = 54f
             typeface = Typeface.DEFAULT_BOLD
             setTextColor(0xFFFFFFFF.toInt())
         }
@@ -272,7 +284,7 @@ class MainActivity : AppCompatActivity() {
         val statusRow = LinearLayout(this).apply {
             orientation = LinearLayout.HORIZONTAL
             gravity = Gravity.CENTER
-            setPadding(0, (10 * d).toInt(), 0, (6 * d).toInt())
+            setPadding(0, (8 * d).toInt(), 0, (6 * d).toInt())
         }
 
         tvBattery = TextView(this).apply {
@@ -302,10 +314,53 @@ class MainActivity : AppCompatActivity() {
         clockCard.addView(pbBattery)
         homeLayout.addView(clockCard)
 
+        // === QUICK CONTROL STRIP (WiFi, Senter, Suara, Settings HP, Reload) ===
+        quickStrip = LinearLayout(this).apply {
+            orientation = LinearLayout.HORIZONTAL
+            gravity = Gravity.CENTER
+            setPadding(0, (10 * d).toInt(), 0, 0)
+        }
+        fun makeQuickBtn(icon: String, desc: String, onClick: (TextView) -> Unit): TextView {
+            return TextView(this).apply {
+                text = icon
+                textSize = 16f
+                gravity = Gravity.CENTER
+                contentDescription = desc
+                elevation = 8 * d
+                setTextColor(0xFFE2E8F0.toInt())
+                setPadding(0, (10 * d).toInt(), 0, (10 * d).toInt())
+                background = makeGlass3D(16 * d, 0xB816243F.toInt(), 0x990C1426.toInt(), 0x5538BDF8)
+                layoutParams = LinearLayout.LayoutParams(0, LinearLayout.LayoutParams.WRAP_CONTENT, 1f).apply {
+                    setMargins((3 * d).toInt(), 0, (3 * d).toInt(), 0)
+                }
+                attachPressEffect(this)
+                setOnClickListener { onClick(this) }
+            }
+        }
+        quickStrip.addView(makeQuickBtn("📶", "WiFi") {
+            startActivity(Intent(Settings.ACTION_WIFI_SETTINGS))
+        })
+        quickStrip.addView(makeQuickBtn("🔦", "Senter") { btn ->
+            toggleFlashlight(btn)
+        })
+        quickStrip.addView(makeQuickBtn("🔊", "Volume") {
+            val am = getSystemService(Context.AUDIO_SERVICE) as AudioManager
+            am.adjustStreamVolume(AudioManager.STREAM_MUSIC, AudioManager.ADJUST_SAME, AudioManager.FLAG_SHOW_UI)
+        })
+        quickStrip.addView(makeQuickBtn("🛠", "Setelan HP") {
+            startActivity(Intent(Settings.ACTION_SETTINGS))
+        })
+        quickStrip.addView(makeQuickBtn("↻", "Refresh") {
+            loadInstalledApps()
+            refreshTermuxStatus()
+            Toast.makeText(this, "Launcher diperbarui", Toast.LENGTH_SHORT).show()
+        })
+        homeLayout.addView(quickStrip)
+
         // === TERMUX HUB CARD 3D ===
         termuxCard = LinearLayout(this).apply {
             orientation = LinearLayout.VERTICAL
-            setPadding((16 * d).toInt(), (15 * d).toInt(), (16 * d).toInt(), (15 * d).toInt())
+            setPadding((16 * d).toInt(), (14 * d).toInt(), (16 * d).toInt(), (14 * d).toInt())
             elevation = 14 * d
         }
         attachPressEffect(termuxCard)
@@ -313,7 +368,7 @@ class MainActivity : AppCompatActivity() {
         val termuxLp = LinearLayout.LayoutParams(
             LinearLayout.LayoutParams.MATCH_PARENT,
             LinearLayout.LayoutParams.WRAP_CONTENT
-        ).apply { topMargin = (14 * d).toInt() }
+        ).apply { topMargin = (12 * d).toInt() }
 
         val headerRow = LinearLayout(this).apply {
             orientation = LinearLayout.HORIZONTAL
@@ -383,10 +438,10 @@ class MainActivity : AppCompatActivity() {
 
         tvTermuxStatus = TextView(this).apply {
             text = "Memuat status..."
-            textSize = 11f
+            textSize = 10.5f
             typeface = Typeface.MONOSPACE
             setTextColor(0xFFE2E8F0.toInt())
-            maxLines = 3
+            maxLines = 4
             setPadding((10 * d).toInt(), (8 * d).toInt(), (10 * d).toInt(), (8 * d).toInt())
             background = GradientDrawable().apply {
                 cornerRadius = 12 * d
@@ -410,15 +465,15 @@ class MainActivity : AppCompatActivity() {
         fun makeTermuxBtn(label: String, topColor: Int, botColor: Int, strokeColor: Int, onClick: () -> Unit): TextView {
             return TextView(this).apply {
                 text = label
-                textSize = 11f
+                textSize = 10.5f
                 typeface = Typeface.DEFAULT_BOLD
                 setTextColor(0xFFFFFFFF.toInt())
                 gravity = Gravity.CENTER
                 elevation = 4 * d
-                setPadding((10 * d).toInt(), (9 * d).toInt(), (10 * d).toInt(), (9 * d).toInt())
-                background = makeGlass3D(14 * d, topColor, botColor, strokeColor)
+                setPadding((6 * d).toInt(), (9 * d).toInt(), (6 * d).toInt(), (9 * d).toInt())
+                background = makeGlass3D(13 * d, topColor, botColor, strokeColor)
                 layoutParams = LinearLayout.LayoutParams(0, LinearLayout.LayoutParams.WRAP_CONTENT, 1f).apply {
-                    setMargins((3 * d).toInt(), 0, (3 * d).toInt(), 0)
+                    setMargins((2.5f * d).toInt(), 0, (2.5f * d).toInt(), 0)
                 }
                 attachPressEffect(this)
                 setOnClickListener { onClick() }
@@ -433,6 +488,9 @@ class MainActivity : AppCompatActivity() {
         })
         btnRow.addView(makeTermuxBtn("Daemon", 0xFF14B8A6.toInt(), 0xFF0F766E.toInt(), 0xAA5EEAD4.toInt()) {
             runTermuxCommand("/data/data/com.termux/files/usr/bin/bash", arrayOf("-lc", "nohup ~/.demit/daemon.sh >/dev/null 2>&1 &"), true)
+        })
+        btnRow.addView(makeTermuxBtn("ls APK", 0xFF475569.toInt(), 0xFF1E293B.toInt(), 0x66CBD5E1) {
+            showLatestApks()
         })
 
         termuxCard.addView(headerRow)
@@ -451,7 +509,7 @@ class MainActivity : AppCompatActivity() {
             typeface = Typeface.DEFAULT_BOLD
             letterSpacing = 0.12f
             gravity = Gravity.CENTER
-            setPadding((14 * d).toInt(), (6 * d).toInt(), (14 * d).toInt(), (10 * d).toInt())
+            setPadding((14 * d).toInt(), (6 * d).toInt(), (14 * d).toInt(), (8 * d).toInt())
             setOnClickListener { showDrawer(true) }
         }
         homeLayout.addView(swipeHint)
@@ -478,13 +536,13 @@ class MainActivity : AppCompatActivity() {
             orientation = LinearLayout.VERTICAL
             visibility = View.GONE
             setBackgroundColor(0xEE060B18.toInt())
-            setPadding((16 * d).toInt(), (44 * d).toInt(), (16 * d).toInt(), (20 * d).toInt())
+            setPadding((16 * d).toInt(), (42 * d).toInt(), (16 * d).toInt(), (20 * d).toInt())
         }
 
         val drawerHeader = LinearLayout(this).apply {
             orientation = LinearLayout.HORIZONTAL
             gravity = Gravity.CENTER_VERTICAL
-            setPadding(0, 0, 0, (12 * d).toInt())
+            setPadding(0, 0, 0, (6 * d).toInt())
         }
 
         val etSearch = EditText(this).apply {
@@ -498,22 +556,52 @@ class MainActivity : AppCompatActivity() {
         }
         drawerHeader.addView(etSearch, LinearLayout.LayoutParams(0, LinearLayout.LayoutParams.WRAP_CONTENT, 1f))
 
+        btnSort = TextView(this).apply {
+            text = "A-Z"
+            textSize = 11f
+            typeface = Typeface.DEFAULT_BOLD
+            setTextColor(0xFFE2E8F0.toInt())
+            setPadding((10 * d).toInt(), (8 * d).toInt(), (10 * d).toInt(), (8 * d).toInt())
+            layoutParams = LinearLayout.LayoutParams(
+                LinearLayout.LayoutParams.WRAP_CONTENT,
+                LinearLayout.LayoutParams.WRAP_CONTENT
+            ).apply { marginStart = (6 * d).toInt() }
+            background = makeGlass3D(12 * d, 0xCC1E293B.toInt(), 0xCC0F172A.toInt(), 0x6638BDF8)
+            setOnClickListener {
+                sortAsc = !sortAsc
+                btnSort.text = if (sortAsc) "A-Z" else "Z-A"
+                applyFilterAndSort(etSearch.text.toString())
+            }
+        }
+        drawerHeader.addView(btnSort)
+
         val btnCloseDrawer = TextView(this).apply {
             text = "✕"
             textSize = 18f
             setTextColor(0xFF38BDF8.toInt())
-            setPadding((14 * d).toInt(), (8 * d).toInt(), (8 * d).toInt(), (8 * d).toInt())
+            setPadding((12 * d).toInt(), (8 * d).toInt(), (6 * d).toInt(), (8 * d).toInt())
             setOnClickListener { showDrawer(false) }
         }
         drawerHeader.addView(btnCloseDrawer)
         drawerOverlay.addView(drawerHeader)
 
+        tvAppCount = TextView(this).apply {
+            text = "0 aplikasi • Tahan ikon untuk opsi cepat"
+            textSize = 10.5f
+            setTextColor(0xFF94A3B8.toInt())
+            setPadding((6 * d).toInt(), 0, 0, (8 * d).toInt())
+        }
+        drawerOverlay.addView(tvAppCount)
+
         rvApps = RecyclerView(this).apply {
             layoutManager = GridLayoutManager(this@MainActivity, drawerCols)
         }
-        drawerAdapter = AppGridAdapter(filteredApps, showDrawerLabels) { app, view ->
-            launchWithBounce(app.packageName, view)
-        }
+        drawerAdapter = AppGridAdapter(
+            filteredApps,
+            showDrawerLabels,
+            onClick = { app, view -> launchWithBounce(app.packageName, view) },
+            onLongClick = { app -> showAppOptions(app) }
+        )
         rvApps.adapter = drawerAdapter
         drawerOverlay.addView(rvApps, LinearLayout.LayoutParams(
             LinearLayout.LayoutParams.MATCH_PARENT, 0, 1f
@@ -523,13 +611,7 @@ class MainActivity : AppCompatActivity() {
             override fun beforeTextChanged(s: CharSequence?, start: Int, count: Int, after: Int) {}
             override fun onTextChanged(s: CharSequence?, start: Int, before: Int, count: Int) {}
             override fun afterTextChanged(s: Editable?) {
-                val q = s?.toString()?.trim()?.lowercase() ?: ""
-                filteredApps.clear()
-                filteredApps.addAll(
-                    if (q.isEmpty()) allApps
-                    else allApps.filter { it.label.lowercase().contains(q) }
-                )
-                drawerAdapter.notifyDataSetChanged()
+                applyFilterAndSort(s?.toString() ?: "")
             }
         })
 
@@ -551,12 +633,86 @@ class MainActivity : AppCompatActivity() {
         registerReceiver(batteryReceiver, IntentFilter(Intent.ACTION_BATTERY_CHANGED))
     }
 
-    /**
-     * LayerDrawable 3D Liquid Glass:
-     * 0: Outer subtle bottom shadow
-     * 1: Diagonal frosted glass gradient + neon rim border
-     * 2: Specular top highlight rim (efek pantulan cahaya kaca)
-     */
+    private fun toggleFlashlight(btn: TextView) {
+        try {
+            val cm = getSystemService(Context.CAMERA_SERVICE) as CameraManager
+            val camId = cm.cameraIdList.firstOrNull() ?: return
+            torchOn = !torchOn
+            cm.setTorchMode(camId, torchOn)
+            btn.setTextColor(if (torchOn) 0xFFFACC15.toInt() else 0xFFE2E8F0.toInt())
+            Toast.makeText(this, if (torchOn) "Senter ON" else "Senter OFF", Toast.LENGTH_SHORT).show()
+        } catch (e: Exception) {
+            Toast.makeText(this, "Senter gagal: ${e.message}", Toast.LENGTH_SHORT).show()
+        }
+    }
+
+    private fun showLatestApks() {
+        try {
+            val dl = File("/sdcard/Download")
+            val apks = dl.listFiles()?.filter { it.name.endsWith(".apk", ignoreCase = true) }
+                ?.sortedByDescending { it.lastModified() }
+                ?.take(4)
+                ?: emptyList()
+            tvTermuxStatus.text = if (apks.isEmpty()) {
+                "Tidak ada file .apk di Download"
+            } else {
+                apks.joinToString("\n") {
+                    val mb = String.format("%.1fM", it.length() / (1024f * 1024f))
+                    "• ${it.name} ($mb)"
+                }
+            }
+        } catch (_: Exception) {
+            tvTermuxStatus.text = "Gagal baca /sdcard/Download"
+        }
+    }
+
+    private fun showAppOptions(app: AppEntry) {
+        val inDock = app.packageName in pinnedDock
+        val items = arrayOf(
+            "Buka ${app.label}",
+            if (inDock) "Lepas dari Dock" else "Pin ke Dock",
+            "Info Aplikasi"
+        )
+        AlertDialog.Builder(this)
+            .setTitle(app.label)
+            .setItems(items) { _, which ->
+                when (which) {
+                    0 -> packageManager.getLaunchIntentForPackage(app.packageName)?.let { startActivity(it) }
+                    1 -> {
+                        if (inDock) {
+                            pinnedDock.remove(app.packageName)
+                            Toast.makeText(this, "${app.label} dilepas dari Dock", Toast.LENGTH_SHORT).show()
+                        } else {
+                            if (pinnedDock.size >= 5) pinnedDock.removeAt(0)
+                            pinnedDock.add(app.packageName)
+                            Toast.makeText(this, "${app.label} di-pin ke Dock", Toast.LENGTH_SHORT).show()
+                        }
+                        prefs.edit().putString("pinned_dock", pinnedDock.joinToString(",")).apply()
+                        buildMacOsDock()
+                    }
+                    2 -> {
+                        val intent = Intent(Settings.ACTION_APPLICATION_DETAILS_SETTINGS).apply {
+                            data = Uri.parse("package:${app.packageName}")
+                        }
+                        startActivity(intent)
+                    }
+                }
+            }
+            .show()
+    }
+
+    private fun applyFilterAndSort(query: String) {
+        val q = query.trim().lowercase()
+        val list = if (q.isEmpty()) allApps.toList()
+        else allApps.filter { it.label.lowercase().contains(q) }
+        val sorted = if (sortAsc) list.sortedBy { it.label.lowercase() }
+        else list.sortedByDescending { it.label.lowercase() }
+        filteredApps.clear()
+        filteredApps.addAll(sorted)
+        tvAppCount.text = "${filteredApps.size} aplikasi • Tahan ikon untuk opsi cepat"
+        drawerAdapter.notifyDataSetChanged()
+    }
+
     private fun makeGlass3D(radiusPx: Float, topCol: Int, botCol: Int, rimCol: Int): LayerDrawable {
         val d = resources.displayMetrics.density
         val shadow = GradientDrawable().apply {
@@ -589,6 +745,12 @@ class MainActivity : AppCompatActivity() {
         showTermuxHub = prefs.getBoolean("show_termux_hub", true)
         showGlow = prefs.getBoolean("show_glow", true)
         showDrawerLabels = prefs.getBoolean("show_drawer_labels", true)
+        val savedDock = prefs.getString("pinned_dock", "") ?: ""
+        pinnedDock = if (savedDock.isNotBlank()) {
+            savedDock.split(",").filter { it.isNotBlank() }.toMutableList()
+        } else {
+            mutableListOf("com.termux", "com.bos.demit.filemanager", "com.whatsapp", "com.android.chrome", "com.bos.demit.island")
+        }
     }
 
     private fun applyThemeAndPrefs() {
@@ -767,8 +929,8 @@ class MainActivity : AppCompatActivity() {
         }
 
         val footer = TextView(this).apply {
-            text = "Tip: Double-tap layar kosong untuk buka Settings"
-            textSize = 10.5f
+            text = "Tip: Double-tap layar kosong untuk Settings • Tahan ikon untuk Pin Dock"
+            textSize = 10f
             setTextColor(0xFF64748B.toInt())
             gravity = Gravity.CENTER
             setPadding(0, (14 * d).toInt(), 0, 0)
@@ -924,18 +1086,15 @@ class MainActivity : AppCompatActivity() {
             allApps.add(AppEntry(ri.loadLabel(pm).toString(), pkg, ri.loadIcon(pm)))
         }
         allApps.sortBy { it.label.lowercase() }
-        filteredApps.clear()
-        filteredApps.addAll(allApps)
-        drawerAdapter.notifyDataSetChanged()
+        applyFilterAndSort("")
         buildMacOsDock()
     }
 
     private fun buildMacOsDock() {
         val d = resources.displayMetrics.density
         dockContainer.removeAllViews()
-        val preferred = listOf("com.termux", "com.bos.demit.filemanager", "com.whatsapp", "com.android.chrome", "com.bos.demit.island")
         val dockApps = mutableListOf<AppEntry>()
-        for (pkg in preferred) allApps.find { it.packageName == pkg }?.let { dockApps.add(it) }
+        for (pkg in pinnedDock) allApps.find { it.packageName == pkg }?.let { dockApps.add(it) }
         for (app in allApps) {
             if (dockApps.size >= 5) break
             if (dockApps.none { it.packageName == app.packageName }) dockApps.add(app)
@@ -952,6 +1111,10 @@ class MainActivity : AppCompatActivity() {
                 background = makeGlass3D(16 * d, 0x44FFFFFF, 0x18FFFFFF, 0x33FFFFFF)
                 setPadding((7 * d).toInt(), (7 * d).toInt(), (7 * d).toInt(), (7 * d).toInt())
                 setOnClickListener { launchWithBounce(app.packageName, it) }
+                setOnLongClickListener {
+                    showAppOptions(app)
+                    true
+                }
             }
             val iv = ImageView(this).apply {
                 setImageDrawable(app.icon)
@@ -995,7 +1158,8 @@ class MainActivity : AppCompatActivity() {
 class AppGridAdapter(
     private val items: List<AppEntry>,
     var showLabels: Boolean,
-    private val onClick: (AppEntry, View) -> Unit
+    private val onClick: (AppEntry, View) -> Unit,
+    private val onLongClick: (AppEntry) -> Unit
 ) : RecyclerView.Adapter<AppGridAdapter.VH>() {
 
     class VH(val root: LinearLayout, val icon: ImageView, val label: TextView) :
@@ -1032,5 +1196,9 @@ class AppGridAdapter(
         holder.label.text = app.label
         holder.label.visibility = if (showLabels) View.VISIBLE else View.GONE
         holder.root.setOnClickListener { onClick(app, holder.icon) }
+        holder.root.setOnLongClickListener {
+            onLongClick(app)
+            true
+        }
     }
 }
