@@ -141,6 +141,17 @@ class MainActivity : AppCompatActivity() {
 
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
+        Thread.setDefaultUncaughtExceptionHandler { _, e ->
+            val err = android.util.Log.getStackTraceString(e)
+            try {
+                java.io.File("/sdcard/Download/launcher_crash.txt").writeText(err)
+            } catch (_: Exception) {}
+            try {
+                val cm = getSystemService(Context.CLIPBOARD_SERVICE) as ClipboardManager
+                cm.setPrimaryClip(ClipData.newPlainText("LauncherCrash", err))
+            } catch (_: Exception) {}
+            android.os.Process.killProcess(android.os.Process.myPid())
+        }
 
         prefs = getSharedPreferences("demit_launcher_prefs", Context.MODE_PRIVATE)
         loadPrefs()
@@ -253,7 +264,7 @@ class MainActivity : AppCompatActivity() {
             setPadding(0, (8 * d).toInt(), 0, (8 * d).toInt())
         }
         val osBadge = TextView(this).apply {
-            text = "◆ DEMIT OS  •  V1.1.2"
+            text = "◆ DEMIT OS  •  V1.1.5"
             textSize = 10.5f
             typeface = Typeface.DEFAULT_BOLD
             letterSpacing = 0.12f
@@ -571,12 +582,7 @@ class MainActivity : AppCompatActivity() {
             }
             insets
         }
-        androidx.core.view.ViewCompat.setOnApplyWindowInsetsListener(drawerOverlay) { v, insets ->
-            val nav = insets.getInsets(androidx.core.view.WindowInsetsCompat.Type.navigationBars())
-            val dpx = v.resources.displayMetrics.density
-            v.setPadding(v.paddingLeft, v.paddingTop, v.paddingRight, nav.bottom + (14 * dpx).toInt())
-            insets
-        }
+
 
         homeLayout.addView(dockContainer, LinearLayout.LayoutParams(
             LinearLayout.LayoutParams.MATCH_PARENT,
@@ -648,6 +654,13 @@ class MainActivity : AppCompatActivity() {
             setTextColor(0xFF94A3B8.toInt())
             setPadding((6 * d).toInt(), 0, 0, (8 * d).toInt())
         }
+        
+                androidx.core.view.ViewCompat.setOnApplyWindowInsetsListener(drawerOverlay) { v, insets ->
+            val nav = insets.getInsets(androidx.core.view.WindowInsetsCompat.Type.navigationBars())
+            val dpx = v.resources.displayMetrics.density
+            v.setPadding(v.paddingLeft, v.paddingTop, v.paddingRight, nav.bottom + (14 * dpx).toInt())
+            insets
+        }
         drawerOverlay.addView(tvAppCount)
 
         rvApps = RecyclerView(this).apply {
@@ -690,7 +703,7 @@ class MainActivity : AppCompatActivity() {
         setContentView(root)
         applyThemeAndPrefs()
         loadInstalledApps()
-        registerReceiver(batteryReceiver, IntentFilter(Intent.ACTION_BATTERY_CHANGED))
+        try { try { registerReceiver(batteryReceiver, IntentFilter(Intent.ACTION_BATTERY_CHANGED)) } catch (_: Exception) {} } catch (_: Exception) {}
     }
 
     private fun toggleFlashlight(btn: TextView) {
@@ -737,8 +750,9 @@ class MainActivity : AppCompatActivity() {
             .setTitle(app.label)
             .setItems(items) { _, which ->
                 when (which) {
-                    0 -> packageManager.getLaunchIntentForPackage(app.packageName)?.let { startActivity(it) }
-                    1 -> {
+                    0 -> addShortcutToHome(app)
+                    1 -> packageManager.getLaunchIntentForPackage(app.packageName)?.let { startActivity(it) }
+                    2 -> {
                         if (inDock) {
                             pinnedDock.remove(app.packageName)
                             Toast.makeText(this, "${app.label} dilepas dari Dock", Toast.LENGTH_SHORT).show()
@@ -750,7 +764,7 @@ class MainActivity : AppCompatActivity() {
                         prefs.edit().putString("pinned_dock", pinnedDock.joinToString(",")).apply()
                         buildMacOsDock()
                     }
-                    2 -> {
+                    3 -> {
                         val intent = Intent(Settings.ACTION_APPLICATION_DETAILS_SETTINGS).apply {
                             data = Uri.parse("package:${app.packageName}")
                         }
