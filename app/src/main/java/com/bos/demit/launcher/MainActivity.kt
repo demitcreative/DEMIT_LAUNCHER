@@ -82,6 +82,8 @@ class MainActivity : AppCompatActivity() {
     private lateinit var termuxTitle: TextView
     private lateinit var swipeHint: TextView
     private lateinit var dockContainer: LinearLayout
+    private lateinit var homeShortcutsLayer: FrameLayout
+    private lateinit var rootContainerRef: FrameLayout
     private lateinit var glowTop: View
     private lateinit var glowBottom: View
     private lateinit var glowMid: View
@@ -238,6 +240,8 @@ class MainActivity : AppCompatActivity() {
         }
 
         // === 1. HOME SCREEN ===
+        rootContainerRef = root
+        homeShortcutsLayer = FrameLayout(this)
         val homeLayout = LinearLayout(this).apply {
             orientation = LinearLayout.VERTICAL
             setPadding((18 * d).toInt(), (38 * d).toInt(), (18 * d).toInt(), (20 * d).toInt())
@@ -553,6 +557,27 @@ class MainActivity : AppCompatActivity() {
             elevation = 28 * d
             setPadding((12 * d).toInt(), (10 * d).toInt(), (12 * d).toInt(), (8 * d).toInt())
         }
+        
+        // Aman di atas Navigation Bar / Gesture Bar
+        androidx.core.view.ViewCompat.setOnApplyWindowInsetsListener(dockContainer) { v, insets ->
+            val nav = insets.getInsets(androidx.core.view.WindowInsetsCompat.Type.navigationBars())
+            val dpx = v.resources.displayMetrics.density
+            val lp = v.layoutParams as? LinearLayout.LayoutParams
+            if (lp != null) {
+                lp.bottomMargin = nav.bottom + (10 * dpx).toInt()
+                v.layoutParams = lp
+            } else {
+                v.setPadding(v.paddingLeft, v.paddingTop, v.paddingRight, nav.bottom + (12 * dpx).toInt())
+            }
+            insets
+        }
+        androidx.core.view.ViewCompat.setOnApplyWindowInsetsListener(drawerOverlay) { v, insets ->
+            val nav = insets.getInsets(androidx.core.view.WindowInsetsCompat.Type.navigationBars())
+            val dpx = v.resources.displayMetrics.density
+            v.setPadding(v.paddingLeft, v.paddingTop, v.paddingRight, nav.bottom + (14 * dpx).toInt())
+            insets
+        }
+
         homeLayout.addView(dockContainer, LinearLayout.LayoutParams(
             LinearLayout.LayoutParams.MATCH_PARENT,
             LinearLayout.LayoutParams.WRAP_CONTENT
@@ -649,6 +674,7 @@ class MainActivity : AppCompatActivity() {
             }
         })
 
+        root.addView(homeShortcutsLayer, FrameLayout.LayoutParams(FrameLayout.LayoutParams.MATCH_PARENT, FrameLayout.LayoutParams.MATCH_PARENT))
         root.addView(drawerOverlay, FrameLayout.LayoutParams(
             FrameLayout.LayoutParams.MATCH_PARENT,
             FrameLayout.LayoutParams.MATCH_PARENT
@@ -702,7 +728,7 @@ class MainActivity : AppCompatActivity() {
 
     private fun showAppOptions(app: AppEntry) {
         val inDock = app.packageName in pinnedDock
-        val items = arrayOf(
+        val items = arrayOf("Taruh di Home Screen", 
             "Buka ${app.label}",
             if (inDock) "Lepas dari Dock" else "Pin ke Dock",
             "Info Aplikasi"
@@ -745,6 +771,7 @@ class MainActivity : AppCompatActivity() {
         filteredApps.addAll(sorted)
         tvAppCount.text = "${filteredApps.size} aplikasi • Tahan ikon untuk opsi cepat"
         drawerAdapter.notifyDataSetChanged()
+        if (::homeShortcutsLayer.isInitialized) loadHomeShortcuts()
     }
 
     private fun makeGlass3D(radiusPx: Float, topCol: Int, botCol: Int, rimCol: Int): LayerDrawable {
@@ -1152,6 +1179,15 @@ class MainActivity : AppCompatActivity() {
     }
 
     private fun showDrawer(show: Boolean) {
+        if (::rootContainerRef.isInitialized && ::dockContainer.isInitialized && drawerOverlay.width > 0 && drawerOverlay.height > 0) {
+            if (show) {
+                drawerOverlay.visibility = View.VISIBLE
+                GenieAnimationHelper.animate(rootContainerRef, drawerOverlay, dockContainer, true, 300L)
+            } else {
+                GenieAnimationHelper.animate(rootContainerRef, drawerOverlay, dockContainer, false, 260L)
+            }
+            return
+        }
         if (show) {
             drawerOverlay.alpha = 0f
             drawerOverlay.translationY = 90f
@@ -1285,6 +1321,141 @@ class MainActivity : AppCompatActivity() {
             }
             .start()
     }
+
+    private fun saveHomeShortcuts(map: List<Triple<String, Float, Float>>) {
+        val encoded = map.joinToString(";") { "${it.first}|${it.second}|${it.third}" }
+        prefs.edit().putString("home_shortcuts_v1", encoded).apply()
+    }
+
+    private fun readHomeShortcuts(): MutableList<Triple<String, Float, Float>> {
+        val raw = prefs.getString("home_shortcuts_v1", "") ?: ""
+        if (raw.isBlank()) return mutableListOf()
+        return raw.split(";").mapNotNull { part ->
+            val t = part.split("|")
+            if (t.size == 3) {
+                val x = t[1].toFloatOrNull()
+                val y = t[2].toFloatOrNull()
+                if (x != null && y != null) Triple(t[0], x, y) else null
+            } else null
+        }.toMutableList()
+    }
+
+    private fun addShortcutToHome(app: AppEntry) {
+        val list = readHomeShortcuts()
+        if (list.any { it.first == app.packageName }) {
+            Toast.makeText(this, "${app.label} sudah ada di Home Screen", Toast.LENGTH_SHORT).show()
+            return
+        }
+        val d = resources.displayMetrics.density
+        val startX = resources.displayMetrics.widthPixels * 0.4f - 28 * d
+        val startY = resources.displayMetrics.heightPixels * 0.45f
+        list.add(Triple(app.packageName, startX, startY))
+        saveHomeShortcuts(list)
+        loadHomeShortcuts()
+        Toast.makeText(this, "Ditambahkan! Tahan & geser di Home Screen", Toast.LENGTH_SHORT).show()
+    }
+
+    private fun loadHomeShortcuts() {
+        homeShortcutsLayer.removeAllViews()
+        val d = resources.displayMetrics.density
+        val list = readHomeShortcuts()
+        val sz = (iconSizeDp * d).toInt()
+        for (item in list) {
+            val pkg = item.first
+            val app = allApps.find { it.packageName == pkg } ?: continue
+            val wrap = LinearLayout(this).apply {
+                orientation = LinearLayout.VERTICAL
+                gravity = Gravity.CENTER_HORIZONTAL
+                x = item.second
+                y = item.third
+            }
+            val iv = ImageView(this).apply {
+                setImageDrawable(app.icon)
+                scaleType = ImageView.ScaleType.FIT_CENTER
+            }
+            val tv = TextView(this).apply {
+                text = app.label
+                textSize = 11f
+                setTextColor(0xFFFFFFFF.toInt())
+                maxLines = 1
+                ellipsize = android.text.TextUtils.TruncateAt.END
+                gravity = Gravity.CENTER
+                setShadowLayer(4f, 0f, 1f, 0xCC000000.toInt())
+            }
+            wrap.addView(iv, LinearLayout.LayoutParams(sz, sz))
+            wrap.addView(tv, LinearLayout.LayoutParams((72 * d).toInt(), LinearLayout.LayoutParams.WRAP_CONTENT))
+
+            var dX = 0f
+            var dY = 0f
+            var downTime = 0L
+            var dragging = false
+            var moved = false
+            wrap.setOnTouchListener { v, ev ->
+                when (ev.actionMasked) {
+                    MotionEvent.ACTION_DOWN -> {
+                        dX = v.x - ev.rawX
+                        dY = v.y - ev.rawY
+                        downTime = System.currentTimeMillis()
+                        dragging = false
+                        moved = false
+                        true
+                    }
+                    MotionEvent.ACTION_MOVE -> {
+                        val nx = ev.rawX + dX
+                        val ny = ev.rawY + dY
+                        if (dragging || Math.abs(nx - v.x) > 10 * d || Math.abs(ny - v.y) > 10 * d) {
+                            if (System.currentTimeMillis() - downTime >= 160L || dragging) {
+                                dragging = true
+                                moved = true
+                                v.alpha = 0.85f
+                                v.scaleX = 1.08f
+                                v.scaleY = 1.08f
+                                v.x = nx.coerceIn(0f, (resources.displayMetrics.widthPixels - v.width).toFloat().coerceAtLeast(0f))
+                                v.y = ny.coerceIn(0f, (resources.displayMetrics.heightPixels - v.height).toFloat().coerceAtLeast(0f))
+                            }
+                        }
+                        true
+                    }
+                    MotionEvent.ACTION_UP, MotionEvent.ACTION_CANCEL -> {
+                        v.alpha = 1f
+                        v.scaleX = 1f
+                        v.scaleY = 1f
+                        if (moved && dragging) {
+                            val cur = readHomeShortcuts()
+                            val idx = cur.indexOfFirst { it.first == pkg }
+                            if (idx >= 0) {
+                                cur[idx] = Triple(pkg, v.x, v.y)
+                                saveHomeShortcuts(cur)
+                            }
+                        } else if (ev.actionMasked == MotionEvent.ACTION_UP) {
+                            val held = System.currentTimeMillis() - downTime
+                            if (held > 650L) {
+                                androidx.appcompat.app.AlertDialog.Builder(this@MainActivity)
+                                    .setTitle(app.label)
+                                    .setMessage("Hapus shortcut dari Home Screen?")
+                                    .setPositiveButton("Hapus") { _, _ ->
+                                        val cur = readHomeShortcuts().filterNot { it.first == pkg }
+                                        saveHomeShortcuts(cur)
+                                        loadHomeShortcuts()
+                                    }
+                                    .setNegativeButton("Batal", null)
+                                    .show()
+                            } else {
+                                launchWithBounce(pkg, v)
+                            }
+                        }
+                        true
+                    }
+                    else -> false
+                }
+            }
+            homeShortcutsLayer.addView(wrap, FrameLayout.LayoutParams(
+                FrameLayout.LayoutParams.WRAP_CONTENT,
+                FrameLayout.LayoutParams.WRAP_CONTENT
+            ))
+        }
+    }
+
 }
 
 class AppGridAdapter(
