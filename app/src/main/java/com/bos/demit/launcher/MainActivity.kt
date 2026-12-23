@@ -281,7 +281,7 @@ class MainActivity : AppCompatActivity() {
             orientation = LinearLayout.HORIZONTAL
             gravity = Gravity.CENTER
             setPadding((14 * d).toInt(), (13 * d).toInt(), (14 * d).toInt(), (13 * d).toInt())
-            background = makeLiquidGlass(34 * d, 0x3DFFFFFF, 0x80FFFFFF, d)
+            background = makeLiquidGlass(34 * d, 0x3DFFFFFF, 0x80FFFFFF.toInt(), d)
             elevation = 10 * d
             layoutParams = LinearLayout.LayoutParams(
                 LinearLayout.LayoutParams.MATCH_PARENT,
